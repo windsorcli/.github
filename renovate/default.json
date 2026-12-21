@@ -19,6 +19,7 @@
   "platformAutomerge": false,
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
+    "enabled": true,
     "labels": [
       "dependencies",
       "bug"
