@@ -1,13 +1,8 @@
 name: Shared patch line publish
 
 # Publishes the draft release of each patch line that has new commits and a green head.
-#
-# Triggers of the caller: schedule and workflow_dispatch.
-# Permissions of the calling job: none (`permissions: {}`). The app token publishes the release,
-# because a tag that github.token pushes does not start the release job of the caller.
-#
-# The job sets the concurrency group `patch-line-publish`. A caller MUST NOT set the same group,
-# because GitHub then finds a deadlock and cancels the run.
+# The app token publishes, because a tag from github.token does not start the caller's release job.
+# A caller that also sets the concurrency group `patch-line-publish` deadlocks.
 on:
   workflow_call:
     secrets:
@@ -84,11 +79,24 @@ jobs:
               echo "::endgroup::"
               continue
             fi
-            draft=$(gh api "repos/$repo/releases" --paginate \
-              --jq "[.[] | select(.draft and .target_commitish == \"$branch\")][0] | select(. != null) | .tag_name" | head -n 1)
+            draft=""
+            others=""
+            tags=$(gh api "repos/$repo/releases" --paginate \
+              --jq ".[] | select(.draft and .target_commitish == \"$branch\") | .tag_name")
+            while read -r tag; do
+              case "$tag" in
+                "") ;;
+                "$prefix"*) draft="${draft:-$tag}" ;;
+                *) others="${others:+$others, }$tag" ;;
+              esac
+            done <<< "$tags"
+            if [ -n "$others" ]; then
+              echo "::warning::$branch has a draft with the wrong version: $others. Not published."
+              post "$(printf 'Draft not published on %s %s: wrong version %s.\nRun: %s' "$repo" "$branch" "$others" "$run_url")"
+            fi
             if [ -z "$draft" ]; then
-              echo "::warning::$branch has $ahead commits since $last but no draft release. Skipped."
-              notify "$branch" "$ahead commits since $last, but no draft release exists."
+              echo "::warning::$branch has $ahead commits since $last but no draft release of its version. Skipped."
+              [ -n "$others" ] || notify "$branch" "$ahead commits since $last, but no draft release exists."
               echo "::endgroup::"
               continue
             fi

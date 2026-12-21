@@ -24,6 +24,8 @@ Rules for a caller:
 - Give the calling job the permissions in the table. GitHub does not start a run when the called workflow needs more than the caller gives.
 - Pass each secret by name. Do not use `secrets: inherit`.
 - Do not set the concurrency groups `patch-line-create` and `patch-line-publish` in the caller. The called jobs set them.
+- Keep `.github/release-drafter.yml` on `main` and `.github/release-drafter-patch.yml` on each patch line. Do not set `filter-by-commitish` in the patch config: the `vX.Y.0` release targets `main`, so the filter hides it.
+- Name each patch line branch `release/vX.Y.x`.
 - Name the patch line callers `Create patch line`, `Publish patch lines`, and `Notify a security patch`. The failure notice finds them by these names.
 
 This caller creates a patch line:
