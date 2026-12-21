@@ -1,22 +1,7 @@
 name: Shared Release Drafter
 
-# Updates the draft release of main, or of the patch line that got the push.
-# The config comes from the caller: .github/release-drafter.yml for main, and
-# .github/release-drafter-patch.yml for `release/**`.
-#
-# The main job reads only the releases and drafts whose target is main. It adds
-# `filter-by-commitish: true` to the config of the caller, because the action has no input for it.
-#
-# The patch job reads only the releases and drafts of its own version: `release/v0.9.x` reads
-# `~0.9.0`. It cannot filter by target, because the target of the vX.Y.0 release is main. A
-# caller MUST NOT set `filter-by-commitish` in release-drafter-patch.yml.
-#
-# The patch job fails for a branch that is not `release/vX.Y.x`. It drafts nothing for a line
-# with no published release, because the action then starts again at v0.0.1.
-#
-# Triggers of the caller: push to main and `release/**`. A caller MAY add pull_request
-# (opened, reopened, synchronize) to test the config. A PR from a fork is skipped.
-# Permissions of the calling job: contents: write, pull-requests: read.
+# Drafts the next release of main, or of the patch line that got the push.
+# The caller holds the configs: release-drafter.yml for main, release-drafter-patch.yml for lines.
 on:
   workflow_call:
 
@@ -33,6 +18,7 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-latest
     steps:
+      # The action takes filter-by-commitish from a config file only.
       - name: Add the target filter to the config of the caller
         run: |
           mkdir -p .github
@@ -66,6 +52,7 @@ jobs:
             exit 1
           fi
           version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          # With no published release in range, the action drafts v0.0.1.
           published=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select((.draft or .prerelease | not) and (.tag_name | startswith(\"v$version.\"))) | .tag_name")
           if [ -z "$published" ]; then

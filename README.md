@@ -24,8 +24,8 @@ Rules for a caller:
 - Give the calling job the permissions in the table. GitHub does not start a run when the called workflow needs more than the caller gives.
 - Pass each secret by name. Do not use `secrets: inherit`.
 - Do not set the concurrency groups `patch-line-create` and `patch-line-publish` in the caller. The called jobs set them.
-- Keep `.github/release-drafter.yml` in a repository that calls `release-drafter.yaml`. The workflow fails without it. Each patch line branch also needs `.github/release-drafter-patch.yml`, because Release Drafter reads the config from the pushed branch. That file MUST NOT set `filter-by-commitish`, because the first release of a line has the target `main`.
-- Name each patch line branch `release/vX.Y.x`. `release-drafter.yaml` fails on another `release/**` name.
+- Keep `.github/release-drafter.yml` on `main` and `.github/release-drafter-patch.yml` on each patch line. Do not set `filter-by-commitish` in the patch config: the `vX.Y.0` release targets `main`, so the filter hides it.
+- Name each patch line branch `release/vX.Y.x`.
 - Name the patch line callers `Create patch line`, `Publish patch lines`, and `Notify a security patch`. The failure notice finds them by these names.
 
 This caller creates a patch line:
@@ -48,12 +48,6 @@ jobs:
       PATCH_LINE_APP_PRIVATE_KEY: ${{ secrets.PATCH_LINE_APP_PRIVATE_KEY }}
       SLACK_RELEASE_WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL }}
 ```
-
-### Draft releases
-
-`release-drafter.yaml` keeps one draft for `main` and one for each patch line. For `main`, it reads only the releases and drafts whose target is `main`. For `release/v0.9.x`, it reads only the `v0.9` releases and drafts, and it drafts nothing until the line has a published release.
-
-`patch-line-publish.yaml` publishes a draft of `release/v0.9.x` only when its tag starts with `v0.9.`. For a draft with another version, it posts a notice.
 
 ### The `check-labels` check
 
