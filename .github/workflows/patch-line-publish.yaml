@@ -1,0 +1,112 @@
+name: Shared patch line publish
+
+# Publishes the draft release of each patch line that has new commits and a green head.
+#
+# Triggers of the caller: schedule and workflow_dispatch.
+# Permissions of the calling job: none (`permissions: {}`). The app token publishes the release,
+# because a tag that github.token pushes does not start the release job of the caller.
+#
+# The job sets the concurrency group `patch-line-publish`. A caller MUST NOT set the same group,
+# because GitHub then finds a deadlock and cancels the run.
+on:
+  workflow_call:
+    secrets:
+      PATCH_LINE_APP_ID:
+        description: ID of the GitHub App that writes to the caller repo.
+        required: true
+      PATCH_LINE_APP_PRIVATE_KEY:
+        description: Private key of the GitHub App.
+        required: true
+      SLACK_RELEASE_WEBHOOK_URL:
+        description: Slack webhook for the notices. Without it, the job posts nothing.
+        required: false
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: patch-line-publish
+      cancel-in-progress: false
+    steps:
+      - name: Create the app token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.PATCH_LINE_APP_ID }}
+          private-key: ${{ secrets.PATCH_LINE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Publish each line that has changes and a green head
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          run_url="$GITHUB_SERVER_URL/$repo/actions/runs/$GITHUB_RUN_ID"
+          post() {
+            if [ -z "$WEBHOOK_URL" ]; then
+              echo "::warning::The secret SLACK_RELEASE_WEBHOOK_URL is not set. No Slack post."
+              return 0
+            fi
+            jq -n --arg text "$1" '{text: $text}' \
+              | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$WEBHOOK_URL" \
+              || echo "::warning::The Slack post failed."
+          }
+          notify() {
+            post "$(printf 'Patch skipped on %s %s: %s\nRun: %s' "$repo" "$1" "$2" "$run_url")"
+          }
+          gh api "repos/$repo/contents/.github/renovate.json?ref=main" \
+            -H "Accept: application/vnd.github.raw+json" > renovate.json
+          mapfile -t lines < <(jq -r '.baseBranchPatterns[] | select(startswith("release/v"))' renovate.json | sort -V)
+          if [ "${#lines[@]}" -eq 0 ]; then
+            echo "::error::renovate.json lists no release line."
+            exit 1
+          fi
+          newest="${lines[-1]}"
+          for branch in "${lines[@]}"; do
+            echo "::group::$branch"
+            prefix="${branch#release/}"
+            prefix="${prefix%x}"
+            last=$(gh api "repos/$repo/releases" --paginate \
+              --jq "[.[] | select((.draft | not) and (.tag_name | startswith(\"$prefix\")))][0] | select(. != null) | .tag_name" | head -n 1)
+            if [ -z "$last" ]; then
+              echo "::warning::$branch has no published release. Skipped."
+              echo "::endgroup::"
+              continue
+            fi
+            head=$(gh api "repos/$repo/commits/$branch" --jq .sha)
+            ahead=$(gh api "repos/$repo/compare/$last...$head" --jq .ahead_by)
+            if [ "$ahead" -eq 0 ]; then
+              echo "No change since $last."
+              echo "::endgroup::"
+              continue
+            fi
+            draft=$(gh api "repos/$repo/releases" --paginate \
+              --jq "[.[] | select(.draft and .target_commitish == \"$branch\")][0] | select(. != null) | .tag_name" | head -n 1)
+            if [ -z "$draft" ]; then
+              echo "::warning::$branch has $ahead commits since $last but no draft release. Skipped."
+              notify "$branch" "$ahead commits since $last, but no draft release exists."
+              echo "::endgroup::"
+              continue
+            fi
+            total=$(gh api "repos/$repo/commits/$head/check-runs" --jq .total_count)
+            bad=$(gh api "repos/$repo/commits/$head/check-runs" --paginate \
+              | jq -s '[.[].check_runs[] | select(.status != "completed" or (.conclusion | IN("success","skipped","neutral") | not))] | length')
+            status=$(gh api "repos/$repo/commits/$head/status" --jq 'if .total_count == 0 then "success" else .state end')
+            if [ "$total" -eq 0 ] || [ "$bad" -ne 0 ] || [ "$status" != "success" ]; then
+              echo "::warning::$branch head ${head:0:7} is not green ($bad of $total checks, status $status). Skipped."
+              notify "$branch" "$ahead commits since $last, but head ${head:0:7} is not green ($bad of $total checks failing or pending, commit status $status)."
+              echo "::endgroup::"
+              continue
+            fi
+            latest=false
+            [ "$branch" = "$newest" ] && latest=true
+            echo "Publish $draft from $branch ($ahead commits since $last, latest=$latest)."
+            gh release edit "$draft" --repo "$repo" --draft=false --latest="$latest"
+            release_url=$(gh release view "$draft" --repo "$repo" --json url --jq .url)
+            post "$(printf 'Patch published on %s %s: %s\nRelease: %s' "$repo" "$branch" "$draft" "$release_url")"
+            echo "::endgroup::"
+          done

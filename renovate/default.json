@@ -1,0 +1,96 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Shared Renovate rules for the windsorcli repositories",
+  "extends": [
+    "config:recommended",
+    ":dependencyDashboard",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "baseBranchPatterns": [
+    "$default"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "minimumReleaseAge": "7 days",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "platformAutomerge": false,
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": [
+      "dependencies",
+      "bug"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Update windsorcli packages at once, with no release age and no schedule",
+      "matchPackageNames": [
+        "windsorcli/**",
+        "github.com/windsorcli/**",
+        "ghcr.io/windsorcli/**"
+      ],
+      "minimumReleaseAge": null,
+      "schedule": [
+        "at any time"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "automergeStrategy": "squash"
+    },
+    {
+      "description": "A person reviews each major update",
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "A patch line takes only patch, digest, and pinDigest updates",
+      "matchBaseBranches": [
+        "/^release\\//"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "A patch line does not update Terraform providers",
+      "matchBaseBranches": [
+        "/^release\\//"
+      ],
+      "matchDatasources": [
+        "terraform-provider"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "A patch line does not run lock file maintenance",
+      "matchBaseBranches": [
+        "/^release\\//"
+      ],
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "A patch line takes minor and patch updates of the shared workflows and this preset",
+      "matchBaseBranches": [
+        "/^release\\//"
+      ],
+      "matchPackageNames": [
+        "windsorcli/.github"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "enabled": true
+    }
+  ]
+}

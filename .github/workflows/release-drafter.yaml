@@ -1,0 +1,46 @@
+name: Shared Release Drafter
+
+# Updates the draft release of main, or of the patch line that got the push.
+# The config comes from the caller: .github/release-drafter.yml for main, and
+# .github/release-drafter-patch.yml for `release/**`.
+#
+# Triggers of the caller: push to main and `release/**`. A caller MAY add pull_request
+# (opened, reopened, synchronize) to test the config. A PR from a fork is skipped.
+# Permissions of the calling job: contents: write, pull-requests: read.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  update-release-draft:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          commitish: main
+          filter-by-commitish: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  update-patch-release-draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    permissions:
+      contents: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        with:
+          config-name: release-drafter-patch.yml
+          commitish: ${{ github.ref_name }}
+          filter-by-commitish: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

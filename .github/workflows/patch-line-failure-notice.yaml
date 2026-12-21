@@ -1,0 +1,35 @@
+name: Shared patch line failure notice
+
+# Posts to Slack when a patch line workflow of the caller fails.
+#
+# Trigger of the caller: workflow_run, completed. It finds the workflows by the `name:` of
+# the caller files: `Create patch line`, `Publish patch lines`, `Notify a security patch`.
+# Permissions of the calling job: none (`permissions: {}`).
+on:
+  workflow_call:
+    secrets:
+      SLACK_RELEASE_WEBHOOK_URL:
+        description: Slack webhook for the notice.
+        required: true
+
+permissions: {}
+
+jobs:
+  notify:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post to Slack
+        env:
+          WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL }}
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "::error::The secret SLACK_RELEASE_WEBHOOK_URL is not set."
+            exit 1
+          fi
+          text=$(printf 'Workflow failed on %s: %s\nRun: %s' "$GITHUB_REPOSITORY" "$WORKFLOW" "$RUN_URL")
+          jq -n --arg text "$text" '{text: $text}' \
+            | curl -fsS -X POST -H 'Content-Type: application/json' --data @- "$WEBHOOK_URL"

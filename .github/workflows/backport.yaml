@@ -1,0 +1,123 @@
+name: Shared backport
+
+# Opens a backport PR on each supported patch line for a merged PR of the default branch.
+# The lines are the `release/` entries of `baseBranchPatterns` in .github/renovate.json of the caller.
+#
+# The caller sets two triggers:
+#   push to main                A merged PR with the `bug` label goes to each line.
+#   issue_comment, created      `/backport` from a maintainer on a merged PR does the same for any PR.
+# Do not use `pull_request_target`. GitHub blocks it on public repositories by default,
+# and each run ends in `startup_failure`.
+#
+# Permissions of the calling job: contents: write, pull-requests: write.
+#
+# The workflow uses the first token that it has: the app token, BACKPORT_TOKEN, github.token.
+# A PR that github.token opens does not start CI, and the repository setting
+# "Allow GitHub Actions to create and approve pull requests" can block it.
+# A backport that changes .github/workflows needs a BACKPORT_TOKEN that can write workflows,
+# and no app secrets.
+on:
+  workflow_call:
+    secrets:
+      PATCH_LINE_APP_ID:
+        description: ID of the GitHub App that opens the backport PRs.
+        required: false
+      PATCH_LINE_APP_PRIVATE_KEY:
+        description: Private key of the GitHub App.
+        required: false
+      BACKPORT_TOKEN:
+        description: Token that opens the backport PRs when the app secrets are not set.
+        required: false
+
+permissions: {}
+
+jobs:
+  select:
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/backport') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      branches: ${{ steps.lines.outputs.branches }}
+      pr: ${{ steps.pr.outputs.number }}
+    steps:
+      - name: Find the source PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_PR: ${{ github.event.issue.number }}
+          SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT_NAME" = push ]; then
+            number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq "[.[] | select(.merged_at != null and .base.ref == \"$DEFAULT_BRANCH\" and any(.labels[]; .name == \"bug\"))] | first | .number // empty")
+          else
+            number=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$COMMENT_PR" \
+              --jq "select(.merged and .base.ref == \"$DEFAULT_BRANCH\") | .number")
+          fi
+          if [ -z "$number" ]; then
+            echo "No merged bug PR to backport."
+            exit 0
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the default branch
+        if: steps.pr.outputs.number != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Read the supported lines
+        id: lines
+        if: steps.pr.outputs.number != ''
+        run: |
+          branches=$(jq -r '[(.baseBranchPatterns // [])[] | select(startswith("release/"))] | join(" ")' .github/renovate.json)
+          if [ -z "$branches" ]; then
+            echo "baseBranchPatterns lists no release branch. Nothing to backport."
+          fi
+          echo "branches=$branches" >> "$GITHUB_OUTPUT"
+
+  backport:
+    needs: select
+    if: needs.select.outputs.pr != '' && needs.select.outputs.branches != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      HAS_APP: ${{ secrets.PATCH_LINE_APP_ID != '' && secrets.PATCH_LINE_APP_PRIVATE_KEY != '' }}
+    steps:
+      - name: Create the app token
+        id: app
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.PATCH_LINE_APP_ID }}
+          private-key: ${{ secrets.PATCH_LINE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          # The backport action pushes with the credentials that this step stores.
+          token: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
+
+      - name: Open the backport PRs
+        uses: korthout/backport-action@9dce6d167545b056008566103faa694b173d3b3f # v5.1.0
+        with:
+          github_token: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
+          source_pr_number: ${{ needs.select.outputs.pr }}
+          target_branches: ${{ needs.select.outputs.branches }}
+          copy_labels_pattern: '.+'
+          copy_milestone: true
