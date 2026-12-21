@@ -4,6 +4,16 @@ name: Shared Release Drafter
 # The config comes from the caller: .github/release-drafter.yml for main, and
 # .github/release-drafter-patch.yml for `release/**`.
 #
+# The main job reads only the releases and drafts whose target is main. It adds
+# `filter-by-commitish: true` to the config of the caller, because the action has no input for it.
+#
+# The patch job reads only the releases and drafts of its own version: `release/v0.9.x` reads
+# `~0.9.0`. It cannot filter by target, because the target of the vX.Y.0 release is main. A
+# caller MUST NOT set `filter-by-commitish` in release-drafter-patch.yml.
+#
+# The patch job fails for a branch that is not `release/vX.Y.x`. It drafts nothing for a line
+# with no published release, because the action then starts again at v0.0.1.
+#
 # Triggers of the caller: push to main and `release/**`. A caller MAY add pull_request
 # (opened, reopened, synchronize) to test the config. A PR from a fork is skipped.
 # Permissions of the calling job: contents: write, pull-requests: read.
@@ -23,10 +33,18 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-latest
     steps:
+      - name: Add the target filter to the config of the caller
+        run: |
+          mkdir -p .github
+          cat > .github/release-drafter-main.yml <<'EOF'
+          _extends: github:/.github/release-drafter.yml
+          filter-by-commitish: true
+          EOF
+
       - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
         with:
+          config-name: file:release-drafter-main.yml
           commitish: main
-          filter-by-commitish: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -37,10 +55,30 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-latest
     steps:
+      - name: Read the version range of the line
+        id: line
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$BRANCH" =~ ^release/v([0-9]+)\.([0-9]+)\.x$ ]]; then
+            echo "::error::$BRANCH is not a patch line. The branch name must match release/vX.Y.x."
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select((.draft or .prerelease | not) and (.tag_name | startswith(\"v$version.\"))) | .tag_name")
+          if [ -z "$published" ]; then
+            echo "::warning::$BRANCH has no published release. No draft."
+            exit 0
+          fi
+          echo "range=~$version.0" >> "$GITHUB_OUTPUT"
+
       - uses: release-drafter/release-drafter@d1a19e60e81a7e650d00a7de9277f87e439117ea # v7.11.0
+        if: steps.line.outputs.range != ''
         with:
           config-name: release-drafter-patch.yml
           commitish: ${{ github.ref_name }}
-          filter-by-commitish: true
+          filter-by-range: ${{ steps.line.outputs.range }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

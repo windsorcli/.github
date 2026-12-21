@@ -1,6 +1,8 @@
 name: Shared patch line publish
 
 # Publishes the draft release of each patch line that has new commits and a green head.
+# For `release/v0.9.x`, the tag of the draft must start with `v0.9.`. The job does not publish
+# a draft of the branch that has another version. It posts a notice.
 #
 # Triggers of the caller: schedule and workflow_dispatch.
 # Permissions of the calling job: none (`permissions: {}`). The app token publishes the release,
@@ -84,11 +86,24 @@ jobs:
               echo "::endgroup::"
               continue
             fi
-            draft=$(gh api "repos/$repo/releases" --paginate \
-              --jq "[.[] | select(.draft and .target_commitish == \"$branch\")][0] | select(. != null) | .tag_name" | head -n 1)
+            draft=""
+            others=""
+            tags=$(gh api "repos/$repo/releases" --paginate \
+              --jq ".[] | select(.draft and .target_commitish == \"$branch\") | .tag_name")
+            while read -r tag; do
+              case "$tag" in
+                "") ;;
+                "$prefix"*) draft="${draft:-$tag}" ;;
+                *) others="${others:+$others, }$tag" ;;
+              esac
+            done <<< "$tags"
+            if [ -n "$others" ]; then
+              echo "::warning::$branch has a draft release of another version: $others. Not published."
+              post "$(printf 'Draft not published on %s %s: the tag of a draft must start with %s, but found %s.\nRun: %s' "$repo" "$branch" "$prefix" "$others" "$run_url")"
+            fi
             if [ -z "$draft" ]; then
-              echo "::warning::$branch has $ahead commits since $last but no draft release. Skipped."
-              notify "$branch" "$ahead commits since $last, but no draft release exists."
+              echo "::warning::$branch has $ahead commits since $last but no draft release of its version. Skipped."
+              [ -n "$others" ] || notify "$branch" "$ahead commits since $last, but no draft release exists."
               echo "::endgroup::"
               continue
             fi
