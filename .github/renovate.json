@@ -1,0 +1,7 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Uses the preset on main with no tag, so a change to it runs here before a release",
+  "extends": [
+    "github>windsorcli/.github//renovate/default"
+  ]
+}

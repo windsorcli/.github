@@ -1,0 +1,26 @@
+name: Enforce PR Labels
+
+on:
+  pull_request:
+    types: [opened, labeled, unlabeled, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  labels:
+    uses: ./.github/workflows/pr-labels.yaml
+    permissions: {}
+
+  # The rulesets require a check named `check-labels`. GitHub names the check of a
+  # reusable workflow `<caller job> / <called job>`, so this job reports the result.
+  check-labels:
+    needs: labels
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report the result of the label check
+        env:
+          RESULT: ${{ needs.labels.result }}
+        run: |
+          echo "Label check: $RESULT"
+          [ "$RESULT" = success ]
