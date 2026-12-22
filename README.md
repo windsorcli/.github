@@ -10,6 +10,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 |---|---|---|---|---|
 | `backport.yaml` | `push` to `main`; `issue_comment` created | `contents: write`, `pull-requests: write` | | `PATCH_LINE_APP_ID`, `PATCH_LINE_APP_PRIVATE_KEY`, `BACKPORT_TOKEN` |
 | `patch-line-create.yaml` | `release` published | `{}` | `PATCH_LINE_APP_ID`, `PATCH_LINE_APP_PRIVATE_KEY` | `SLACK_RELEASE_WEBHOOK_URL` |
+| `patch-line-security-notice.yaml` | `pull_request` closed on `release/**` | `contents: read` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `patch-line-failure-notice.yaml` | `workflow_run` completed | `{}` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
@@ -24,7 +25,7 @@ Rules for a caller:
 - Do not set the concurrency group `patch-line-create` in the caller. The called job sets it.
 - Keep `.github/release-drafter.yml` on `main` and `.github/release-drafter-patch.yml` on each patch line. Do not set `filter-by-commitish` in the patch config: the `vX.Y.0` release targets `main`, so the filter hides it.
 - Name each patch line branch `release/vX.Y.x`.
-- Name the patch line caller `Create patch line`. The failure notice finds it by this name.
+- Name the patch line callers `Create patch line` and `Notify a security patch`. The failure notice finds them by these names.
 
 This caller creates a patch line:
 
