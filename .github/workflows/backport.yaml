@@ -1,6 +1,7 @@
 name: Shared backport
 
-# Opens a backport PR on each supported patch line for a merged PR of the default branch.
+# Opens a backport PR on each supported patch line for a merged PR of the default branch,
+# and turns on auto-merge (squash) for it. The PR merges when its required checks pass.
 # The lines are the `release/` entries of `baseBranchPatterns` in .github/renovate.json of the caller.
 #
 # The caller sets two triggers:
@@ -14,6 +15,9 @@ name: Shared backport
 # The workflow uses the first token that it has: the app token, BACKPORT_TOKEN, github.token.
 # A PR that github.token opens does not start CI, and the repository setting
 # "Allow GitHub Actions to create and approve pull requests" can block it.
+# Auto-merge on such a PR waits for checks that never run, so the PR does not merge.
+# Auto-merge needs "Allow auto-merge" on the repository and squash merges enabled.
+# If GitHub refuses auto-merge, the PR stays open for a maintainer to merge.
 # A backport that changes .github/workflows needs a BACKPORT_TOKEN that can write workflows,
 # and no app secrets.
 on:
@@ -121,3 +125,5 @@ jobs:
           target_branches: ${{ needs.select.outputs.branches }}
           copy_labels_pattern: '.+'
           copy_milestone: true
+          auto_merge_enabled: true
+          auto_merge_method: squash
