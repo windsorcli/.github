@@ -4,14 +4,12 @@ Shared CI workflows and Renovate rules for the windsorcli repositories. The orga
 
 ## Reusable workflows
 
-A repository keeps a small caller file for each workflow that it uses. The caller sets the triggers, the schedule, the `name:`, the job permissions, and the secrets.
+A repository keeps a small caller file for each workflow that it uses. The caller sets the triggers, the `name:`, the job permissions, and the secrets.
 
 | Workflow | Caller triggers | Job permissions | Required secrets | Optional secrets |
 |---|---|---|---|---|
 | `backport.yaml` | `push` to `main`; `issue_comment` created | `contents: write`, `pull-requests: write` | | `PATCH_LINE_APP_ID`, `PATCH_LINE_APP_PRIVATE_KEY`, `BACKPORT_TOKEN` |
 | `patch-line-create.yaml` | `release` published | `{}` | `PATCH_LINE_APP_ID`, `PATCH_LINE_APP_PRIVATE_KEY` | `SLACK_RELEASE_WEBHOOK_URL` |
-| `patch-line-publish.yaml` | `schedule`; `workflow_dispatch` | `{}` | `PATCH_LINE_APP_ID`, `PATCH_LINE_APP_PRIVATE_KEY` | `SLACK_RELEASE_WEBHOOK_URL` |
-| `patch-line-security-notice.yaml` | `pull_request` closed on `release/**` | `contents: read` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `patch-line-failure-notice.yaml` | `workflow_run` completed | `{}` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
@@ -23,10 +21,10 @@ Rules for a caller:
 - Pin the workflow to the full commit SHA of a release, with the tag in a comment. Renovate updates the two values.
 - Give the calling job the permissions in the table. GitHub does not start a run when the called workflow needs more than the caller gives.
 - Pass each secret by name. Do not use `secrets: inherit`.
-- Do not set the concurrency groups `patch-line-create` and `patch-line-publish` in the caller. The called jobs set them.
+- Do not set the concurrency group `patch-line-create` in the caller. The called job sets it.
 - Keep `.github/release-drafter.yml` on `main` and `.github/release-drafter-patch.yml` on each patch line. Do not set `filter-by-commitish` in the patch config: the `vX.Y.0` release targets `main`, so the filter hides it.
 - Name each patch line branch `release/vX.Y.x`.
-- Name the patch line callers `Create patch line`, `Publish patch lines`, and `Notify a security patch`. The failure notice finds them by these names.
+- Name the patch line caller `Create patch line`. The failure notice finds it by this name.
 
 This caller creates a patch line:
 

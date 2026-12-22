@@ -1,9 +1,9 @@
 name: Shared patch line failure notice
 
-# Posts to Slack when a patch line workflow of the caller fails.
+# Posts to Slack when the patch line workflow of the caller fails.
 #
-# Trigger of the caller: workflow_run, completed. It finds the workflows by the `name:` of
-# the caller files: `Create patch line`, `Publish patch lines`, `Notify a security patch`.
+# Trigger of the caller: workflow_run, completed. It finds the workflow by the `name:` of
+# the caller file: `Create patch line`.
 # Permissions of the calling job: none (`permissions: {}`).
 on:
   workflow_call:
