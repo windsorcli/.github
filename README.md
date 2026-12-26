@@ -68,9 +68,9 @@ Extend the preset at a release tag:
 }
 ```
 
-Renovate applies the preset rules first and the `packageRules` of the repository after them, so a repository rule can undo a preset rule. A repository rule that sets `enabled: true` for minor updates MUST NOT match `release/**` branches.
+Renovate applies the preset rules first and the `packageRules` of the repository after them, so a repository rule can undo a preset rule. A repository rule that sets `enabled: true` for minor updates MUST NOT match `release/**` branches. A repository rule that sets `pinDigests: true` for the `github-actions` manager also pins `uses-with` inputs, so the repository MUST set `pinDigests: false` for that `depType` after it.
 
-A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates. It also takes minor updates of this repository. A maintainer backports a major update of this repository.
+A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository. The preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. A maintainer backports a major update of this repository.
 
 ## Releases
 

@@ -60,12 +60,18 @@
       "enabled": false
     },
     {
-      "description": "A patch line does not update Terraform providers",
+      "description": "A patch line takes no Terraform provider update other than a patch",
       "matchBaseBranches": [
         "/^release\\//"
       ],
       "matchDatasources": [
         "terraform-provider"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "pin",
+        "lockFileMaintenance"
       ],
       "enabled": false
     },
@@ -92,6 +98,23 @@
         "patch"
       ],
       "enabled": true
+    },
+    {
+      "description": "Open patch line updates on any day, and offer a patch when a newer minor exists",
+      "matchBaseBranches": [
+        "/^release\\//"
+      ],
+      "schedule": [
+        "at any time"
+      ],
+      "separateMinorPatch": true
+    },
+    {
+      "description": "A tool version input of a GitHub Action has no digest to pin",
+      "matchDepTypes": [
+        "uses-with"
+      ],
+      "pinDigests": false
     }
   ]
 }
