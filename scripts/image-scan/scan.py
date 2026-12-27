@@ -27,7 +27,7 @@ import vex
 
 VEX_PATH = os.path.join("security", "vex.openvex.json")
 RATE_LIMITED = re.compile(r"toomanyrequests|429|rate limit", re.IGNORECASE)
-PERMANENT = re.compile(r"manifest unknown|name unknown|unauthorized|denied|no child with platform", re.IGNORECASE)
+PERMANENT = re.compile(r"manifest unknown|name unknown|unauthorized|denied|no child with platform|mismatched platform", re.IGNORECASE)
 SUMMARY_LIMIT = 1_000_000
 
 
@@ -37,6 +37,16 @@ def log(message):
 
 def run(command, **options):
     return subprocess.run(command, check=True, capture_output=True, text=True, **options)
+
+
+def failure(stderr):
+    """Return the line of Grype's error output that says why a scan failed.
+
+    Grype tries several image sources and names the registry one among them.
+    """
+    lines = [line.strip(" -") for line in (stderr or "").splitlines() if line.strip()]
+    registry_line = next((line for line in lines if line.startswith("oci-registry:")), None)
+    return (registry_line or (lines[-1] if lines else ""))[:300]
 
 
 def parse_refs(text):
@@ -116,7 +126,7 @@ class Scanner:
         """
         name = hashlib.sha256(f"{reference}\n{vex_file}".encode()).hexdigest()
         output = os.path.join(self.work, f"{name}.json")
-        command = ["grype", f"registry:{reference}", "--platform", "linux/amd64", "-q", "-o", "json", "--file", output]
+        command = ["grype", f"registry:{reference}", "--platform", "linux/amd64", "-o", "json", "--file", output]
         if vex_file:
             command += ["--vex", vex_file]
         for attempt in range(1, self.attempts + 1):
@@ -142,8 +152,7 @@ class Scanner:
                 message = "the scan took more than 15 minutes"
                 break
             except subprocess.CalledProcessError as error:
-                lines = (error.stderr or "").strip().splitlines()
-                message = lines[-1][-300:] if lines else f"grype exited with status {error.returncode}"
+                message = failure(error.stderr) or f"grype exited with status {error.returncode}"
                 if PERMANENT.search(error.stderr or ""):
                     break
                 if attempt < self.attempts:
