@@ -101,7 +101,7 @@ GitHub checks the permissions of all jobs before a run starts, so the caller giv
 
 The artifact has one directory for each ref with `vulnerability-report.md`, `vulnerability-report.json.gz` (the Grype output for every image, with every severity), and a copy of the OpenVEX file. The report gives the scan date, the Grype version, the build date of the vulnerability database, and the digest of the BOM. A result is true on the date of the scan only.
 
-The findings issue is titled "Image vulnerability findings". The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
+The findings issue is titled "Image vulnerability findings". It has one row for each image, with the IDs at the limit; the report names the packages. The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
 
 An image that cannot be scanned is listed as not scanned, and the run fails after it writes the reports. A finding does not fail the run.
 

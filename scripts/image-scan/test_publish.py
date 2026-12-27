@@ -97,8 +97,19 @@ class PublishTest(unittest.TestCase):
         body = publish.render(data(row(id="CVE-A"), row(id="CVE-Z", removedBy=["1.1.0"])), [], "u")
         self.assertLess(body.index("CVE-Z"), body.index("CVE-A"))
 
+    def test_packages_of_one_id_are_one_finding(self):
+        rows = data(row(removedBy=["1.1.0"]), row(package="git-man", removedBy=[]))["findings"]
+        (finding,) = publish.merged(rows)
+        self.assertEqual(finding["removedBy"], [])
+
+    def test_known_exploited_rows_come_before_other_rows(self):
+        other = row(image="docker.io/a/a", id="CVE-CRITICAL", severity="Critical", kev=False)
+        exploited = row(image="docker.io/z/z", id="CVE-KEV")
+        body = publish.render(data(other, exploited), [], "u")
+        self.assertLess(body.index("CVE-KEV"), body.index("CVE-CRITICAL"))
+
     def test_body_fits_the_issue_limit(self):
-        rows = [row(id=f"CVE-{n}") for n in range(2000)]
+        rows = [row(id=f"CVE-2026-{n:06}") for n in range(6000)]
         body = publish.render(data(*rows), ["a" * 12] * 5000, "u")
         self.assertLess(len(body), 65536)
         self.assertIn("more findings are in the full report", body)

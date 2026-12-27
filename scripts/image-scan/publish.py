@@ -21,6 +21,7 @@ AUTHOR = "github-actions[bot]"
 BODY_LIMIT = 60_000
 SEEN_LIMIT = 2000
 SLACK_ROWS = 20
+IDS_PER_ROW = 40
 
 PATTERNS = {
     "image": r"[a-z0-9][a-z0-9._:/-]{0,254}",
@@ -74,14 +75,61 @@ def checked(document):
     }
 
 
-def key(row):
+def merged(rows):
+    """Return one finding for each ID of an image, from the rows of its packages.
+
+    A tag removes the finding only when it removes it from every package.
+    """
+    findings = {}
+    for row in rows:
+        identity = (row["image"], row["tag"], row["id"])
+        finding = findings.get(identity)
+        if finding is None:
+            findings[identity] = {
+                **{k: row[k] for k in ("image", "tag", "id", "kev")},
+                "critical": row["severity"] == "Critical",
+                "removedBy": list(row["removedBy"]),
+            }
+        else:
+            finding["kev"] = finding["kev"] or row["kev"]
+            finding["critical"] = finding["critical"] or row["severity"] == "Critical"
+            finding["removedBy"] = [t for t in finding["removedBy"] if t in row["removedBy"]]
+    return list(findings.values())
+
+
+def key(finding):
     """Identify a finding across scans. A new tag of an image does not make it new."""
-    text = "\n".join((row["image"], row["id"], row["package"]))
+    text = "\n".join((finding["image"], finding["id"]))
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def order(row):
-    return not row["removedBy"], row["severity"] != "Critical", not row["kev"], row["image"], row["id"], row["package"]
+def order(finding):
+    return not finding["removedBy"], not finding["kev"], finding["image"], finding["tag"], finding["id"]
+
+
+def table(findings):
+    """Return the rows of the issue table, one for each image and its newer tags.
+
+    A row with many IDs is split, so that one image cannot fill the whole body.
+    """
+    groups = {}
+    for finding in sorted(findings, key=order):
+        identity = (tuple(finding["removedBy"]), finding["image"], finding["tag"])
+        groups.setdefault(identity, []).append(finding)
+    lines = []
+    ordered = sorted(groups.items(), key=lambda g: (not g[0][0], not any(f["kev"] for f in g[1]), g[0][1], g[0][2]))
+    for (tags, image, tag), group in ordered:
+        for start in range(0, len(group), IDS_PER_ROW):
+            part = group[start : start + IDS_PER_ROW]
+            line = "| {} | `{}:{}` | {} | {} |\n".format(
+                ", ".join(f"`{t}`" for t in tags) or "none",
+                image,
+                tag,
+                ", ".join(f["id"] for f in part if f["kev"]) or "-",
+                ", ".join(f["id"] for f in part if not f["kev"]) or "-",
+            )
+            lines.append((line, len(part)))
+    return lines
 
 
 def seen_keys(body):
@@ -91,7 +139,7 @@ def seen_keys(body):
 
 def render(data, seen, run_url):
     """Return the issue body, with the findings that a newer tag removes first."""
-    rows = sorted(data["findings"], key=order)
+    findings = merged(data["findings"])
     head = [
         MARKER,
         f"<!-- seen:{','.join(seen[-SEEN_LIMIT:])} -->",
@@ -101,31 +149,23 @@ def render(data, seen, run_url):
         f"- Scan date: {data['scanDate']}",
         f"- Refs: {', '.join(f'`{r}`' for r in data['refs'])}",
         f"- Grype {data['grypeVersion']}, database built {data['dbBuilt']}",
-        f"- Findings at the limit: {len(rows)}",
+        f"- Findings at the limit: {len(findings)} (each ID counts once for each image)",
         f"- Images not scanned: {data['notScanned']}",
         f"- [Full report]({run_url})",
         "",
     ]
-    if not rows:
+    if not findings:
         return "\n".join(head + ["No finding is at the limit."]) + "\n"
     body = "\n".join(head + [
-        "| Newer tag that removes it | Image | ID | Package | Severity | KEV | Fixed in |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Newer tag that removes them | Image | In CISA KEV | Critical, not in KEV |",
+        "| --- | --- | --- | --- |",
     ]) + "\n"
-    for number, row in enumerate(rows):
-        line = "| {} | `{}:{}` | {} | `{}` | {} | {} | {} |\n".format(
-            ", ".join(f"`{t}`" for t in row["removedBy"]) or "none",
-            row["image"],
-            row["tag"],
-            row["id"],
-            row["package"],
-            row["severity"],
-            "yes" if row["kev"] else "no",
-            ", ".join(f"`{v}`" for v in row["fix"]) or "-",
-        )
+    left = len(findings)
+    for line, count in table(findings):
         if len(body) + len(line) > BODY_LIMIT:
-            return body + f"\n{len(rows) - number} more findings are in the full report.\n"
+            return body + f"\n{left} more findings are in the full report.\n"
         body += line
+        left -= count
     return body
 
 
@@ -135,9 +175,10 @@ def slack_text(rows, repository, issue_url):
 
     lines = [f"{repository}: {len(rows)} new image vulnerability findings."]
     for row in sorted(rows, key=order)[:SLACK_ROWS]:
+        severity = "Critical" if row["critical"] else "below Critical"
         removes = f"removed by tag {', '.join(row['removedBy'])}" if row["removedBy"] else "no newer tag removes it"
         kev = ", known exploited" if row["kev"] else ""
-        lines.append(escape(f"• {row['id']} ({row['severity']}{kev}) in {row['image']}:{row['tag']}: {removes}"))
+        lines.append(escape(f"• {row['id']} ({severity}{kev}) in {row['image']}:{row['tag']}: {removes}"))
     if len(rows) > SLACK_ROWS:
         lines.append(f"{len(rows) - SLACK_ROWS} more are in the issue.")
     lines.append(issue_url)
@@ -183,7 +224,7 @@ def post(webhook, text):
 
 def publish(data, repository, run_url, webhook):
     issue = find_issue(repository)
-    rows = data["findings"]
+    rows = merged(data["findings"])
     if not issue and not rows:
         print("No finding is at the limit and there is no issue.")
         return
@@ -192,7 +233,9 @@ def publish(data, repository, run_url, webhook):
     new = [row for row in rows if key(row) not in known]
     # Without a webhook no finding counts as posted, so the first run that
     # has one posts them.
-    recorded = seen + list(dict.fromkeys(key(row) for row in new)) if webhook else seen
+    # The keys of this scan go last, because the oldest keys are dropped.
+    current = list(dict.fromkeys(key(row) for row in rows))
+    recorded = [k for k in seen if k not in set(current)] + current if webhook else seen
 
     content = {"title": TITLE, "body": render(data, recorded, run_url)}
     if issue:
