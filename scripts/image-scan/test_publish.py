@@ -1,0 +1,119 @@
+import json
+import unittest
+from unittest import mock
+
+import publish
+
+
+def row(**changes):
+    base = {
+        "image": "docker.io/openebs/kubectl",
+        "tag": "1.0.0",
+        "id": "CVE-2025-48384",
+        "package": "git",
+        "severity": "High",
+        "kev": True,
+        "fix": ["2.0"],
+        "removedBy": [],
+        "refs": ["main"],
+    }
+    base.update(changes)
+    return base
+
+
+def data(*rows):
+    return publish.checked(
+        {
+            "findings": list(rows),
+            "refs": ["main"],
+            "notScanned": [],
+            "scanDate": "2026-01-01T00:00:00Z",
+            "dbBuilt": "2026-01-01T00:00:00Z",
+            "grypeVersion": "0.124.0",
+        }
+    )
+
+
+class FakeGitHub:
+    def __init__(self, issues=()):
+        self.issues = list(issues)
+        self.writes = []
+
+    def __call__(self, path, *arguments, payload=None):
+        if payload is None:
+            return [self.issues]
+        self.writes.append(payload)
+        issue = {"number": 1, "html_url": "https://github.com/o/r/issues/1", "user": {"login": publish.AUTHOR}}
+        issue.update(payload)
+        self.issues = [issue]
+        return issue
+
+
+class PublishTest(unittest.TestCase):
+    def run_publish(self, github, rows, webhook="https://hooks.example", post=None):
+        with mock.patch.object(publish, "gh", github), mock.patch.object(publish, "post", post or mock.Mock()) as sent:
+            publish.publish(data(*rows), "o/r", "https://github.com/o/r/actions/runs/1", webhook)
+        return sent
+
+    def test_posts_only_new_findings(self):
+        github = FakeGitHub()
+        self.assertEqual(self.run_publish(github, [row()]).call_count, 1)
+        self.assertEqual(self.run_publish(github, [row(tag="1.0.1")]).call_count, 0)
+        sent = self.run_publish(github, [row(), row(id="CVE-2", removedBy=["1.0.2"])])
+        text = sent.call_args.args[1]
+        self.assertIn("1 new", text)
+        self.assertIn("removed by tag 1.0.2", text)
+
+    def test_finding_that_goes_and_returns_is_not_new(self):
+        github = FakeGitHub()
+        self.run_publish(github, [row()])
+        self.run_publish(github, [])
+        self.assertEqual(self.run_publish(github, [row()]).call_count, 0)
+        self.assertEqual(github.writes[-1]["state"], "open")
+
+    def test_nothing_without_findings_or_issue(self):
+        github = FakeGitHub()
+        self.run_publish(github, [])
+        self.assertEqual(github.writes, [])
+
+    def test_ignores_an_issue_of_another_author(self):
+        github = FakeGitHub([{"number": 7, "body": publish.MARKER, "user": {"login": "someone"}}])
+        with mock.patch.object(publish, "gh", github):
+            self.assertIsNone(publish.find_issue("o/r"))
+
+    def test_failed_post_is_not_recorded(self):
+        github = FakeGitHub()
+        with self.assertRaises(SystemExit) as raised:
+            self.run_publish(github, [row()], post=mock.Mock(side_effect=OSError("https://hooks.example")))
+        self.assertNotIn("hooks.example", str(raised.exception))
+        self.assertEqual(publish.seen_keys(github.writes[-1]["body"]), [])
+
+    def test_no_webhook_records_nothing(self):
+        github = FakeGitHub()
+        self.run_publish(github, [row()], webhook="")
+        self.assertEqual(publish.seen_keys(github.writes[-1]["body"]), [])
+
+    def test_newer_tag_rows_come_first(self):
+        body = publish.render(data(row(id="CVE-A"), row(id="CVE-Z", removedBy=["1.1.0"])), [], "u")
+        self.assertLess(body.index("CVE-Z"), body.index("CVE-A"))
+
+    def test_body_fits_the_issue_limit(self):
+        rows = [row(id=f"CVE-{n}") for n in range(2000)]
+        body = publish.render(data(*rows), ["a" * 12] * 5000, "u")
+        self.assertLess(len(body), 65536)
+        self.assertIn("more findings are in the full report", body)
+
+    def test_refuses_values_that_could_add_markup(self):
+        for change in (
+            {"package": "a`|<b>"},
+            {"image": "x\n@everyone"},
+            {"id": "CVE-1 @team"},
+            {"removedBy": ["1.0<x>"]},
+            {"severity": "Severe"},
+        ):
+            with self.assertRaises(publish.BadInput, msg=change):
+                data(row(**change))
+
+
+if __name__ == "__main__":
+    unittest.main()

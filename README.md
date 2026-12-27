@@ -14,6 +14,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `patch-line-failure-notice.yaml` | `workflow_run` completed | `{}` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
+| `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 
 The other files in `.github/workflows` are the CI of this repository.
 
@@ -57,6 +58,62 @@ GitHub names the check of a called job `<caller job> / <called job>`, so `pr-lab
 `backport.yaml` uses the first token that it has: an app token from the `PATCH_LINE_APP_*` secrets, `BACKPORT_TOKEN`, or `github.token`. A PR that `github.token` opens does not start CI.
 
 GitHub rejects a push that changes `.github/workflows` when the token cannot write workflows. The app token that `backport.yaml` makes cannot, so a maintainer opens that backport PR by hand.
+
+## Image vulnerability scan
+
+`image-vulnerability-scan.yaml` scans the container images of a blueprint with Grype. For each ref, it makes the BOM with `windsor show artifacts -o cyclonedx` and pulls each image for `linux/amd64` from its registry. A finding needs action when its severity is Critical or when it is in the CISA KEV catalog. For each image with such a finding, the workflow also scans the newest patch tag of the same minor version and the newest release tag, and reports what each tag removes and adds.
+
+This caller scans `main` each day:
+
+```yaml
+name: Scan images
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    uses: windsorcli/.github/.github/workflows/image-vulnerability-scan.yaml@<full commit SHA> # v1.x.0
+    permissions:
+      contents: read
+      issues: write
+    with:
+      refs: main
+    secrets:
+      SLACK_RELEASE_WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL }}
+```
+
+GitHub checks the permissions of all jobs before a run starts, so the caller gives `issues: write` also when `publish-issue` is `false`.
+
+| Input | Default | Use |
+|---|---|---|
+| `refs` | | Branches, tags, or commits of the calling repository to scan, one per line. Required. |
+| `context` | default context | Context for `windsor init`. |
+| `all-artifacts` | `true` | Scan every image the blueprint can use. Set `false` to scan only the images of the context. |
+| `publish-issue` | `true` | Create or update the findings issue and post to Slack. Set `false` to make only the reports. |
+| `artifact-name` | `vulnerability-report` | Name of the artifact. Give each call in one run its own name. |
+
+### Results
+
+The artifact has one directory for each ref with `vulnerability-report.md`, `vulnerability-report.json.gz` (the Grype output for every image, with every severity), and a copy of the OpenVEX file. The report gives the scan date, the Grype version, the build date of the vulnerability database, and the digest of the BOM. A result is true on the date of the scan only.
+
+The findings issue is titled "Image vulnerability findings". The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
+
+An image that cannot be scanned is listed as not scanned, and the run fails after it writes the reports. A finding does not fail the run.
+
+### OpenVEX
+
+The workflow reads `security/vex.openvex.json` of each ref. An invalid file fails the run. The report lists each finding that a statement removes, and each statement that is older than 6 months.
+
+- Name the image with its digest, as `docker.io/openebs/kubectl@sha256:<digest>` or as a `pkg:oci` purl with `repository_url`. The digest is the `SHA-256` hash of the image in the BOM.
+- A `not_affected` statement needs a `justification` and an `impact_statement`.
+- Grype reports some vulnerabilities with a GHSA ID. A statement that names only the CVE ID does not remove such a finding, so add the GHSA ID to `vulnerability.aliases`.
+
+Docker Hub limits anonymous pulls for each IP address. The workflow retries a rate-limited pull, and lists the image as not scanned when the limit stays.
 
 ## Renovate preset
 

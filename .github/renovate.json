@@ -3,5 +3,15 @@
   "description": "Uses the preset on main with no tag, so a change to it runs here before a release",
   "extends": [
     "github>windsorcli/.github//renovate/default"
+  ],
+  "customManagers": [
+    {
+      "description": "Moves the pinned scan tools with their digests",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/image-vulnerability-scan\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+_VERSION: (?<currentValue>\\S+)\\n\\s*\\w+_SHA256: (?<currentDigest>[a-f0-9]{64})"
+      ]
+    }
   ]
 }
