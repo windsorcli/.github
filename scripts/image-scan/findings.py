@@ -64,7 +64,6 @@ def vex_removed(report):
                 e["id"] for e in match.get("relatedVulnerabilities") or [] if e.get("id") != vuln_id
             ),
             "status": rules[0].get("vex-status"),
-            "justification": rules[0].get("vex-justification"),
         }
     return removed
 

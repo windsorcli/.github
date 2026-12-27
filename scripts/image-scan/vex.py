@@ -136,8 +136,11 @@ def names(statement):
     return {vulnerability.get("name") or vulnerability.get("@id"), *(vulnerability.get("aliases") or [])}
 
 
-def impact(document, finding, repository, digest):
-    """Return the impact statement of the statement that covers a finding."""
+def reason(document, finding, repository, digest):
+    """Return the justification and impact of the statement that covers a finding.
+
+    Grype names the status of an applied statement and not these two.
+    """
     wanted = {finding["id"], *finding.get("aliases", [])}
     for statement in reversed(document["statements"]):
         if not names(statement) & wanted:
@@ -145,8 +148,11 @@ def impact(document, finding, repository, digest):
         for product in statement["products"]:
             found_repository, found_digest = image_product(product["@id"])
             if found_digest == digest and found_repository.split("/")[-1] == repository.split("/")[-1]:
-                return statement.get("impact_statement") or statement.get("status_notes") or ""
-    return ""
+                return {
+                    "justification": statement.get("justification", ""),
+                    "impact": statement.get("impact_statement") or statement.get("status_notes") or "",
+                }
+    return {"justification": "", "impact": ""}
 
 
 def stale(document, now):

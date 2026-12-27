@@ -37,11 +37,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(len(parsed), 1)
 
     def test_vex_removed_lists_only_vex_rules(self):
-        vex_match = dict(match("CVE-1", "a", "High"), appliedIgnoreRules=[{"namespace": "vex", "vex-status": "not_affected", "vex-justification": "component_not_present"}])
+        vex_match = dict(match("CVE-1", "a", "High"), appliedIgnoreRules=[{"namespace": "vex", "vex-status": "not_affected"}])
         other = dict(match("CVE-2", "b", "High"), appliedIgnoreRules=[{"namespace": ""}])
         removed = findings.vex_removed({"ignoredMatches": [vex_match, other]})
         self.assertEqual(list(removed), [("CVE-1", "a")])
-        self.assertEqual(removed[("CVE-1", "a")]["justification"], "component_not_present")
+        self.assertEqual(removed[("CVE-1", "a")]["status"], "not_affected")
 
 
 if __name__ == "__main__":

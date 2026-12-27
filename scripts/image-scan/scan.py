@@ -307,7 +307,7 @@ def main(argv=None):
                     continue
                 image.update(result)
                 image["vexRemoved"] = {
-                    key: dict(value, impact=vex.impact(ref["vex"], value, image["name"], result["digest"]))
+                    key: dict(value, **vex.reason(ref["vex"], value, image["name"], result["digest"]))
                     for key, value in result["vexRemoved"].items()
                 }
             ref["dbBuilt"] = next((i["dbBuilt"] for i in ref["images"] if i.get("dbBuilt")), "")

@@ -74,11 +74,12 @@ class ValidateTest(unittest.TestCase):
 
 
 class ReportTest(unittest.TestCase):
-    def test_impact_follows_alias_and_digest(self):
+    def test_reason_follows_alias_and_digest(self):
         finding = {"id": "GHSA-1", "aliases": []}
-        text = vex.impact(document(), finding, "docker.io/library/nginx", DIGEST)
-        self.assertEqual(text, "The module is not loaded.")
-        self.assertEqual(vex.impact(document(), finding, "docker.io/library/nginx", "sha256:" + "b" * 64), "")
+        repository = "docker.io/library/nginx"
+        found = vex.reason(document(), finding, repository, DIGEST)
+        self.assertEqual(found, {"justification": "component_not_present", "impact": "The module is not loaded."})
+        self.assertEqual(vex.reason(document(), finding, repository, "sha256:" + "b" * 64)["impact"], "")
 
     def test_stale_after_six_months(self):
         now = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc)
