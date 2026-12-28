@@ -2,6 +2,7 @@ name: Shared PR labels
 
 # Fails unless the PR has exactly one type label and no label outside the allowed set.
 # A PR with the `dependencies` label can have no type label.
+# `backport` sends a PR to the patch lines and is not a type label. A PR cannot have it with `breaking`.
 #
 # Trigger of the caller: pull_request (opened, labeled, unlabeled, synchronize, reopened).
 # Permissions of the calling job: none (`permissions: {}`).
@@ -22,7 +23,7 @@ jobs:
         with:
           script: |
             const typeLabels = ['bug', 'chore', 'enhancement', 'feature', 'documentation'];
-            const allowedLabels = [...typeLabels, 'breaking', 'dependencies'];
+            const allowedLabels = [...typeLabels, 'breaking', 'dependencies', 'backport'];
             const prLabels = context.payload.pull_request.labels.map(label => label.name);
             const types = prLabels.filter(label => typeLabels.includes(label));
             const unknown = prLabels.filter(label => !allowedLabels.includes(label));
@@ -37,6 +38,10 @@ jobs:
             }
             if (unknown.length > 0) {
               errors.push('Remove labels that are not allowed: ' + unknown.join(', ') + '.');
+            }
+
+            if (prLabels.includes('backport') && prLabels.includes('breaking')) {
+              errors.push('A breaking change does not go to a patch line. Remove backport or breaking.');
             }
 
             if (errors.length > 0) {
