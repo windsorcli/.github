@@ -53,6 +53,12 @@ jobs:
 
 GitHub names the check of a called job `<caller job> / <called job>`, so `pr-labels.yaml` cannot report a check named `check-labels`. The rulesets require that name. Copy the `check-labels` job from [enforce-pr-labels.yaml](.github/workflows/enforce-pr-labels.yaml) into the caller. It fails unless the called workflow succeeds.
 
+### Backports
+
+A PR to `main` that has the `backport` label when it merges gets a backport PR on each patch line. To choose after the merge, a maintainer writes `/backport` on the merged PR. A PR with the `breaking` label gets no backport, and `pr-labels.yaml` fails a PR that has both labels. A repository that uses the label MUST create it.
+
+A cherry-pick conflict opens a draft backport PR with auto-merge off. A comment on that PR lists the conflicted files and the steps to finish it. The run passes with a warning. The other lines still get their PRs. A line that gets no PR at all fails the run.
+
 ### Backport tokens
 
 `backport.yaml` uses the first token that it has: an app token from the `PATCH_LINE_APP_*` secrets, `BACKPORT_TOKEN`, or `github.token`. A PR that `github.token` opens does not start CI.
