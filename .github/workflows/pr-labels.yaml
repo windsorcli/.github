@@ -4,6 +4,10 @@ name: Shared PR labels
 # A PR with the `dependencies` label can have no type label.
 # `backport` sends a PR to the patch lines and is not a type label. A PR cannot have it with `breaking`.
 #
+# Also fails while the head commit of the PR is the BACKPORT-CONFLICT commit of backport.yaml.
+# It reads only the head commit, so a commit on top of it passes.
+# The read needs no permission in a public repository. It fails in a private one.
+#
 # Trigger of the caller: pull_request (opened, labeled, unlabeled, synchronize, reopened).
 # Permissions of the calling job: none (`permissions: {}`).
 #
@@ -46,4 +50,19 @@ jobs:
 
             if (errors.length > 0) {
               core.setFailed(errors.join(' '));
+            }
+
+      # A failed result stays on the head commit, so the caller needs no `ready_for_review` run.
+      - name: Check for an unresolved backport conflict
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: commit } = await github.rest.git.getCommit({
+              ...context.repo,
+              commit_sha: context.payload.pull_request.head.sha,
+            });
+
+            if (/^\s*BACKPORT-CONFLICT/.test(commit.message)) {
+              core.setFailed('The head commit holds an unresolved backport conflict. Resolve it and push.');
             }
