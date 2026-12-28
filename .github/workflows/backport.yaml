@@ -2,7 +2,7 @@ name: Shared backport
 
 # Opens a backport PR on each supported patch line for a merged PR of the default branch,
 # and turns on auto-merge (squash) for it. The PR merges when its required checks pass.
-# The workflow skips a PR with the `breaking` label, and a failed cherry-pick fails the run.
+# The workflow skips a PR with the `breaking` label. A line that gets no PR fails the run.
 # The lines are the `release/` entries of `baseBranchPatterns` in .github/renovate.json of the caller.
 #
 # The caller sets two triggers:
@@ -13,6 +13,12 @@ name: Shared backport
 # and each run ends in `startup_failure`.
 #
 # Permissions of the calling job: contents: write, pull-requests: write.
+#
+# A cherry-pick conflict opens a draft PR with auto-merge off. The branch holds the conflict
+# as a commit named BACKPORT-CONFLICT, and the commits after it are not on the branch.
+# A comment on the PR lists the conflicted files and the steps to finish it.
+# The run passes, with a warning, because the draft PR holds the work that is left.
+# Nothing stops a person who marks such a PR ready from merging it, so resolve it first.
 #
 # The commits that git pushes are unsigned, and a ruleset that requires signed commits blocks
 # such a PR. So the workflow creates each commit again through the API, from the same tree and
@@ -159,10 +165,87 @@ jobs:
           copy_milestone: true
           auto_merge_enabled: true
           auto_merge_method: squash
+          experimental: '{"conflict_resolution": "draft_commit_conflicts"}'
+
+      # This step reads the commits, not the draft flag. A run can open a PR from the branch
+      # of an earlier run, and that PR is not a draft when the new cherry-pick is clean.
+      - name: Hold back the conflicted backport PRs
+        id: hold
+        if: always() && steps.backport.outputs.created_pull_numbers != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULLS: ${{ steps.backport.outputs.created_pull_numbers }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -o pipefail
+          for pull in $PULLS; do
+            commits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pull/commits" | jq -s add)
+            parent=$(jq -r '[.[] | select(.commit.message | test("^\\s*BACKPORT-CONFLICT"))] | first | .parents[0].sha // empty' <<< "$commits")
+            if [ -z "$parent" ]; then
+              continue
+            fi
+
+            state=$(gh pr view "$pull" --json isDraft,autoMergeRequest)
+            if [ "$(jq '.autoMergeRequest != null' <<< "$state")" = true ]; then
+              gh pr merge "$pull" --disable-auto
+            fi
+            if [ "$(jq .isDraft <<< "$state")" != true ]; then
+              gh pr ready "$pull" --undo
+            fi
+
+            # The action names the commits that are left only in its comment on the PR.
+            comments=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$pull/comments" | jq -s add)
+            comment=$(jq -c '[.[] | select(.body | startswith("Please cherry-pick the changes locally"))] | last // {}' <<< "$comments")
+            read -r first rest <<< "$(jq -r '(.body // "") | [scan("git cherry-pick -x ([0-9a-f ]+)")] | first // [""] | .[0]' <<< "$comment")"
+
+            files="The workflow could not list them. Compare the branch with its base."
+            types=""
+            if [ -n "$first" ]; then
+              # Exit status 1 means that the merge has conflicts.
+              merge=$(git merge-tree --write-tree --name-only --merge-base="$first^" "$parent" "$first") || [ $? -eq 1 ]
+              files=$(awk 'NR > 1 { if ($0 == "") exit; print }' <<< "$merge")
+              types=$(grep '^CONFLICT' <<< "$merge" || true)
+            fi
+
+            {
+              echo "This backport has a conflict, so this PR is a draft and auto-merge is off. The \`BACKPORT-CONFLICT\` commit holds the conflict as git left it. A text file has conflict markers. A binary file, or a file that one side deleted, has none, so check each file in this list."
+              echo
+              echo "Conflicted files:"
+              echo
+              awk '{ print "    " $0 }' <<< "$files"
+              if [ -n "$types" ]; then
+                echo
+                awk '{ print "    " $0 }' <<< "$types"
+              fi
+              echo
+              echo "To finish:"
+              echo
+              echo "1. Check out the branch: \`gh pr checkout $pull\`"
+              echo "2. Fix each file, stage it with \`git add\` or \`git rm\`, and commit with \`git commit -S\`. A file that already holds what you want needs no change."
+              step=3
+              if [ -n "$rest" ]; then
+                echo "$step. Apply the commits that are not on the branch yet: \`git fetch origin $DEFAULT_BRANCH\`, then \`git cherry-pick -S -x $rest\`"
+                step=$((step + 1))
+              fi
+              echo "$step. Push: \`git push\`"
+              echo "$((step + 1)). Mark the PR ready: \`gh pr ready $pull\`"
+              echo "$((step + 2)). Squash and merge it when the checks pass. Auto-merge stays off."
+            } > note.md
+
+            id=$(jq -r '.id // empty' <<< "$comment")
+            if [ -n "$id" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@note.md --silent
+            else
+              gh api "repos/$GITHUB_REPOSITORY/issues/$pull/comments" -F body=@note.md --silent
+            fi
+            echo "::warning::Backport PR $pull has a conflict. It is a draft until someone resolves it."
+          done
 
       # The new head also restarts the checks, so the label check reads the copied labels.
+      # Unsigned commits keep a PR from merging, so a PR that the step above did not hold stays unsigned.
       - name: Sign the backport commits
-        if: always() && steps.backport.outputs.created_pull_numbers != ''
+        if: always() && steps.hold.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
           PULLS: ${{ steps.backport.outputs.created_pull_numbers }}
@@ -180,7 +263,7 @@ jobs:
                 | {
                     tree: .tree.sha,
                     parents: [$parent],
-                    message: (if ($message | contains($trailer)) then $message else "\($message)\n\($trailer)" end)
+                    message: (if ($message | contains($trailer)) then $message else "\($message)\(if ($message | contains("\n")) then "\n" else "\n\n" end)\($trailer)" end)
                   }' <<< "$commits" | gh api "repos/$GITHUB_REPOSITORY/git/commits" --input -)
               if [ "$(jq -r .verification.verified <<< "$created")" != true ]; then
                 echo "::error::GitHub did not sign the commit for PR $pull. The token must belong to a GitHub App."
