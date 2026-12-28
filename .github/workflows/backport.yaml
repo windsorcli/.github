@@ -2,15 +2,22 @@ name: Shared backport
 
 # Opens a backport PR on each supported patch line for a merged PR of the default branch,
 # and turns on auto-merge (squash) for it. The PR merges when its required checks pass.
+# The workflow skips a PR with the `breaking` label, and a failed cherry-pick fails the run.
 # The lines are the `release/` entries of `baseBranchPatterns` in .github/renovate.json of the caller.
 #
 # The caller sets two triggers:
 #   push to main                A merged PR with the `bug` label goes to each line.
-#   issue_comment, created      `/backport` from a maintainer on a merged PR does the same for any PR.
+#   issue_comment, created      `/backport` from a maintainer on a merged PR does the same for any
+#                               PR that is not breaking.
 # Do not use `pull_request_target`. GitHub blocks it on public repositories by default,
 # and each run ends in `startup_failure`.
 #
 # Permissions of the calling job: contents: write, pull-requests: write.
+#
+# The commits that git pushes are unsigned, and a ruleset that requires signed commits blocks
+# such a PR. So the workflow creates each commit again through the API, from the same tree and
+# message, and moves the backport branch to it. GitHub signs a commit that an app creates
+# without an author, so the app is the author and the original author is a co-author.
 #
 # The workflow uses the first token that it has: the app token, BACKPORT_TOKEN, github.token.
 # A PR that github.token opens does not start CI, and the repository setting
@@ -19,7 +26,8 @@ name: Shared backport
 # Auto-merge needs "Allow auto-merge" on the repository and squash merges enabled.
 # If GitHub refuses auto-merge, the PR stays open for a maintainer to merge.
 # A backport that changes .github/workflows needs a BACKPORT_TOKEN that can write workflows,
-# and no app secrets.
+# and no app secrets. GitHub does not sign the commits of a user token, so that run fails
+# and leaves the unsigned PR open.
 on:
   workflow_call:
     secrets:
@@ -49,6 +57,7 @@ jobs:
     outputs:
       branches: ${{ steps.lines.outputs.branches }}
       pr: ${{ steps.pr.outputs.number }}
+      breaking: ${{ steps.pr.outputs.breaking }}
     steps:
       - name: Find the source PR
         id: pr
@@ -59,15 +68,22 @@ jobs:
           SHA: ${{ github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
+          describe='"\(.number) \(any(.labels[]; .name == "breaking"))"'
           if [ "$EVENT_NAME" = push ]; then
-            number=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
-              --jq "[.[] | select(.merged_at != null and .base.ref == \"$DEFAULT_BRANCH\" and any(.labels[]; .name == \"bug\"))] | first | .number // empty")
+            found=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" \
+              --jq "[.[] | select(.merged_at != null and .base.ref == \"$DEFAULT_BRANCH\" and any(.labels[]; .name == \"bug\"))] | first | select(. != null) | $describe")
           else
-            number=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$COMMENT_PR" \
-              --jq "select(.merged and .base.ref == \"$DEFAULT_BRANCH\") | .number")
+            found=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$COMMENT_PR" \
+              --jq "select(.merged and .base.ref == \"$DEFAULT_BRANCH\") | $describe")
           fi
-          if [ -z "$number" ]; then
+          if [ -z "$found" ]; then
             echo "No merged bug PR to backport."
+            exit 0
+          fi
+          read -r number breaking <<< "$found"
+          if [ "$breaking" = true ]; then
+            echo "PR $number has the breaking label. A breaking change does not go to a patch line."
+            echo "breaking=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "number=$number" >> "$GITHUB_OUTPUT"
@@ -88,6 +104,21 @@ jobs:
             echo "baseBranchPatterns lists no release branch. Nothing to backport."
           fi
           echo "branches=$branches" >> "$GITHUB_OUTPUT"
+
+  refuse:
+    needs: select
+    if: needs.select.outputs.breaking == 'true' && github.event_name == 'issue_comment'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Tell the maintainer why there is no backport
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_PR: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$COMMENT_PR/comments" \
+            -f body="No backport: this PR has the \`breaking\` label, and a breaking change does not go to a patch line."
 
   backport:
     needs: select
@@ -118,6 +149,7 @@ jobs:
           token: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
 
       - name: Open the backport PRs
+        id: backport
         uses: korthout/backport-action@9dce6d167545b056008566103faa694b173d3b3f # v5.1.0
         with:
           github_token: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
@@ -127,3 +159,41 @@ jobs:
           copy_milestone: true
           auto_merge_enabled: true
           auto_merge_method: squash
+
+      # The new head also restarts the checks, so the label check reads the copied labels.
+      - name: Sign the backport commits
+        if: always() && steps.backport.outputs.created_pull_numbers != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.BACKPORT_TOKEN || github.token }}
+          PULLS: ${{ steps.backport.outputs.created_pull_numbers }}
+        run: |
+          set -o pipefail
+          for pull in $PULLS; do
+            branch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pull" --jq .head.ref)
+            commits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pull/commits" | jq -s add)
+            parent=$(jq -r '.[0].parents[0].sha' <<< "$commits")
+            count=$(jq length <<< "$commits")
+            for ((i = 0; i < count; i++)); do
+              created=$(jq --argjson i "$i" --arg parent "$parent" '.[$i].commit
+                | "Co-authored-by: \(.author.name) <\(.author.email)>" as $trailer
+                | (.message | sub("\\s+$"; "")) as $message
+                | {
+                    tree: .tree.sha,
+                    parents: [$parent],
+                    message: (if ($message | contains($trailer)) then $message else "\($message)\n\($trailer)" end)
+                  }' <<< "$commits" | gh api "repos/$GITHUB_REPOSITORY/git/commits" --input -)
+              if [ "$(jq -r .verification.verified <<< "$created")" != true ]; then
+                echo "::error::GitHub did not sign the commit for PR $pull. The token must belong to a GitHub App."
+                exit 1
+              fi
+              parent=$(jq -r .sha <<< "$created")
+            done
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" -f sha="$parent" -F force=true --silent
+            echo "PR $pull: $branch now has signed commits."
+          done
+
+      - name: Fail when a line has no backport
+        if: always() && steps.backport.outputs.was_successful == 'false'
+        run: |
+          echo "::error::A backport failed. The comment on the source PR says which line and why."
+          exit 1
