@@ -59,6 +59,8 @@ A PR to `main` that has the `backport` label when it merges gets a backport PR o
 
 A cherry-pick conflict opens a draft backport PR with auto-merge off. A comment on that PR lists the conflicted files and the steps to finish it. The run passes with a warning. The other lines still get their PRs. A line that gets no PR at all fails the run.
 
+`pr-labels.yaml` fails while `BACKPORT-CONFLICT` is the head commit of a PR. A repository that requires `check-labels` cannot merge the PR until someone pushes to it.
+
 ### Backport tokens
 
 `backport.yaml` uses the first token that it has: an app token from the `PATCH_LINE_APP_*` secrets, `BACKPORT_TOKEN`, or `github.token`. A PR that `github.token` opens does not start CI.

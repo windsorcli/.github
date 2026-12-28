@@ -22,7 +22,9 @@ name: Shared backport
 # as a commit named BACKPORT-CONFLICT, and the commits after it are not on the branch.
 # A comment on the PR lists the conflicted files and the steps to finish it.
 # The run passes, with a warning, because the draft PR holds the work that is left.
-# Nothing stops a person who marks such a PR ready from merging it, so resolve it first.
+# The label check of pr-labels.yaml fails while BACKPORT-CONFLICT is the head commit.
+# In a repository that does not require that check, nothing stops a person who marks the PR
+# ready from merging it, so resolve it first.
 #
 # The commits that git pushes are unsigned, and a ruleset that requires signed commits blocks
 # such a PR. So the workflow creates each commit again through the API, from the same tree and
