@@ -55,7 +55,7 @@ GitHub names the check of a called job `<caller job> / <called job>`, so `pr-lab
 
 ### Backports
 
-A PR to `main` that has the `backport` label when it merges gets a backport PR on each patch line. To choose after the merge, a maintainer writes `/backport` on the merged PR. A PR with the `breaking` label gets no backport, and `pr-labels.yaml` fails a PR that has both labels. The preset puts the label on each security update, so a merged one goes to the patch lines too. A repository that uses the label MUST create it.
+A PR to `main` that has the `backport` label when it merges gets a backport PR on each patch line. To choose after the merge, a maintainer writes `/backport` on the merged PR. A PR with the `breaking` label gets no backport, and `pr-labels.yaml` fails a PR that has both labels. A repository that uses the label MUST create it.
 
 A cherry-pick conflict opens a draft backport PR with auto-merge off. A comment on that PR lists the conflicted files and the steps to finish it. The run passes with a warning. The other lines still get their PRs. A line that gets no PR at all fails the run.
 
