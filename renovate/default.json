@@ -22,7 +22,8 @@
     "enabled": true,
     "labels": [
       "dependencies",
-      "bug"
+      "bug",
+      "backport"
     ]
   },
   "packageRules": [
