@@ -57,6 +57,8 @@ GitHub names the check of a called job `<caller job> / <called job>`, so `pr-lab
 
 `backport.yaml` uses the first token that it has: an app token from the `PATCH_LINE_APP_*` secrets, `BACKPORT_TOKEN`, or `github.token`. A PR that `github.token` opens does not start CI.
 
+The commits that `backport.yaml` pushes with git are unsigned, so `backport.yaml` creates each one again through the API. GitHub signs those commits for an app token and for `github.token`. It does not sign them for a user token in `BACKPORT_TOKEN`, so that run fails and leaves the PR unsigned.
+
 GitHub rejects a push that changes `.github/workflows` when the token cannot write workflows. The app token that `backport.yaml` makes cannot, so a maintainer opens that backport PR by hand.
 
 ## Image vulnerability scan
