@@ -46,10 +46,7 @@ def render(ref):
         f"- Images: {len(ref['images'])}, scanned: {len(scanned)}, not scanned: {len(failed)}",
         "",
     ]
-    totals = dict.fromkeys(finding_rules.SEVERITIES, 0)
-    for image in scanned:
-        for severity, count in finding_rules.count_by_severity(image["findings"]).items():
-            totals[severity] += count
+    totals = finding_rules.severity_totals(scanned)
     lines += ["## All findings by severity", ""]
     lines += table(finding_rules.SEVERITIES, [[totals[s] for s in finding_rules.SEVERITIES]])
     lines += ["The file `vulnerability-report.json.gz` has every finding.", ""]

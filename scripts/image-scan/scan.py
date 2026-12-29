@@ -199,7 +199,11 @@ def add_newer_tags(scanner, refs, concurrency):
 
 
 def findings_document(refs, scan_date, grype_version):
-    """Build the data that the publish job reads: findings at the limit only."""
+    """Build `findings.json`.
+
+    `findings` holds the findings at the limit only. `severityTotals` counts
+    every finding of each ref.
+    """
     rows = {}
     for ref in refs:
         for image in ref["images"]:
@@ -234,6 +238,7 @@ def findings_document(refs, scan_date, grype_version):
         "dbBuilt": next((ref["dbBuilt"] for ref in refs if ref["dbBuilt"]), ""),
         "refs": [ref["ref"] for ref in refs],
         "notScanned": not_scanned,
+        "severityTotals": {ref["ref"]: finding_rules.severity_totals(ref["images"]) for ref in refs},
         "findings": [rows[key] for key in sorted(rows)],
     }
 

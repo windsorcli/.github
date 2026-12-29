@@ -1,6 +1,35 @@
 import unittest
 
+import publish
+import report
 import scan
+
+
+def image(name, *severities):
+    findings = {
+        (f"CVE-{number}", "openssl"): {
+            "id": f"CVE-{number}",
+            "package": "openssl",
+            "severity": severity,
+            "kev": False,
+            "versions": {"1.0"},
+            "fix": set(),
+        }
+        for number, severity in enumerate(severities)
+    }
+    return {"image": f"{name}:1", "name": name, "tag": "1", "findings": findings}
+
+
+def ref(name, *images):
+    return {
+        "ref": name,
+        "commit": "abc",
+        "bomDigest": "ab",
+        "scanDate": "2026-01-01T00:00:00Z",
+        "grypeVersion": "1.0.0",
+        "dbBuilt": "2026-01-01T00:00:00Z",
+        "images": list(images),
+    }
 
 
 class ScanTest(unittest.TestCase):
@@ -28,6 +57,21 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(
             [i["image"] for i in scan.bom_images(bom)], ["docker.io/x/y:1.0@sha256:ab", "q.io/z:2.0"]
         )
+
+    def test_severity_totals_of_each_ref(self):
+        failed = {"image": "q.io/z:1", "name": "q.io/z", "tag": "1", "error": "denied"}
+        refs = [
+            ref("main", image("q.io/a", "Critical", "Low"), image("q.io/b", "Low"), failed),
+            ref("v1.0.0", failed),
+        ]
+        document = scan.findings_document(refs, "2026-01-01T00:00:00Z", "1.0.0")
+        zero = dict.fromkeys(["Critical", "High", "Medium", "Low", "Negligible", "Unknown"], 0)
+        self.assertEqual(
+            document["severityTotals"],
+            {"main": dict(zero, Critical=1, Low=2), "v1.0.0": zero},
+        )
+        self.assertIn("| 1 | 0 | 0 | 2 | 0 | 0 |", report.render(refs[0]))
+        self.assertEqual(len(publish.checked(document)["findings"]), 1)
 
 
 if __name__ == "__main__":
