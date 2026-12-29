@@ -1,0 +1,73 @@
+# Shared workflow that renders each kustomization of a blueprint and checks the output.
+# It fails on a directory that does not render, on a container image without
+# `@sha256:`, and on a patch that removes keys or list items from a vendored
+# manifest. The caller keeps the exceptions in an allow-list file.
+# The caller job needs `contents: read`.
+
+name: Shared render check
+
+on:
+  workflow_call:
+    inputs:
+      directory:
+        description: Directory of the calling repository that holds the kustomizations
+        type: string
+        default: kustomize
+      allow-list:
+        description: Allow-list file of the calling repository. A missing file allows nothing
+        type: string
+        default: .github/render-check.yaml
+
+permissions: {}
+
+jobs:
+  render:
+    name: Render check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      # renovate: datasource=github-release-attachments depName=mikefarah/yq
+      YQ_VERSION: v4.55.1
+      YQ_SHA256: 6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
+      # renovate: datasource=github-release-attachments depName=kubernetes-sigs/kustomize
+      KUSTOMIZE_VERSION: kustomize/v5.8.3
+      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+    steps:
+      - name: Check out the calling repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the check script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .render-check
+          persist-credentials: false
+
+      - name: Install yq and kustomize
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          download() {
+            curl -fsSL --retry 3 -o "$2" "$1"
+            echo "$3  $2" | sha256sum -c -
+          }
+          download "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" \
+            "$RUNNER_TEMP/bin/yq" "$YQ_SHA256"
+          chmod +x "$RUNNER_TEMP/bin/yq"
+          download "https://github.com/kubernetes-sigs/kustomize/releases/download/${KUSTOMIZE_VERSION/\//%2F}/kustomize_${KUSTOMIZE_VERSION#kustomize/}_linux_amd64.tar.gz" \
+            "$RUNNER_TEMP/kustomize.tar.gz" "$KUSTOMIZE_SHA256"
+          tar -xzf "$RUNNER_TEMP/kustomize.tar.gz" -C "$RUNNER_TEMP/bin" kustomize
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Render and check
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          ALLOW_LIST: ${{ inputs.allow-list }}
+        run: |
+          python3 -I .render-check/scripts/render-check/render_check.py \
+            --directory "$DIRECTORY" \
+            --allow-list "$ALLOW_LIST"

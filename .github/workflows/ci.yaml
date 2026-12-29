@@ -40,6 +40,17 @@ jobs:
 
       - run: python3 -m unittest discover -s scripts/image-scan
 
+      - run: python3 -m unittest discover -s scripts/render-check
+
+  render-check:
+    name: Self-test
+    if: ${{ !github.event.pull_request.draft }}
+    uses: ./.github/workflows/render-check.yaml
+    permissions:
+      contents: read
+    with:
+      directory: scripts/render-check/testdata/kustomize
+
   renovate:
     name: Validate Renovate config
     if: ${{ !github.event.pull_request.draft }}

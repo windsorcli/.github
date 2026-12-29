@@ -1,0 +1,10 @@
+---
+# A digest of zeros: the check reads the reference and pulls nothing.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+spec:
+  containers:
+    - name: app
+      image: docker.io/library/nginx:1.29.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
