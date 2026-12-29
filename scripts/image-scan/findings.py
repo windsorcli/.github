@@ -78,3 +78,17 @@ def count_by_severity(findings):
     for finding in findings.values():
         counts[finding["severity"]] += 1
     return counts
+
+
+def severity_totals(images):
+    """Return the findings of the scanned images, counted by severity.
+
+    A finding counts once for each package of each image.
+    """
+    totals = dict.fromkeys(SEVERITIES, 0)
+    for image in images:
+        if image.get("error"):
+            continue
+        for severity, count in count_by_severity(image["findings"]).items():
+            totals[severity] += count
+    return totals
