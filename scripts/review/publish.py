@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-from findings import checked
+from findings import SEVERITIES, checked
 from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number
 
 START = "<!-- claude-code-review:summary -->"
@@ -65,14 +65,14 @@ def comment_body(finding):
     return f"{body}\n\n{FINDING}"
 
 
-def list_items(title, findings):
+def list_items(title, findings, scenarios=("important",)):
     if not findings:
         return ""
     rows = []
     for finding in findings:
         place = finding["file"] + (f":{finding['line']}" if finding["line"] else "")
         row = f"- `{place.replace('`', '')}`: {' '.join(finding['summary'].split())}"
-        if finding["severity"] == "important" and finding["failure_scenario"].strip():
+        if finding["severity"] in scenarios and finding["failure_scenario"].strip():
             row += f" **How it fails:** {' '.join(finding['failure_scenario'].split())}"
         rows.append(row)
     return f"\n\n**{title}**\n\n" + "\n".join(rows)
@@ -157,7 +157,7 @@ def post_comments(repo, number, head_sha, findings):
 
 def write_job_summary(title, findings):
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
-        file.write(list_items(title, findings).lstrip() + "\n")
+        file.write(list_items(title, findings, SEVERITIES).lstrip() + "\n")
 
 
 if __name__ == "__main__":

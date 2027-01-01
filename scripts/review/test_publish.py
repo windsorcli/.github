@@ -100,10 +100,10 @@ class PublishTest(ScriptTest):
 
     def test_writes_rejected_comments_to_the_job_summary(self):
         self.answers[f"POST {PR}/reviews"] = {"error": "HTTP 422"}
-        done = self.publish(finding(in_diff=True))
+        done = self.publish(finding(in_diff=True), finding(in_diff=True, severity="nit"))
         self.assertEqual(done.returncode, 1)
         self.assertIn("HTTP 422", done.stdout)
-        self.assertIn("**How it fails:** Read line 2.", (self.root / "job-summary").read_text())
+        self.assertEqual((self.root / "job-summary").read_text().count("**How it fails:** Read line 2."), 2)
 
     def test_keeps_the_findings_when_it_cannot_read_the_threads(self):
         self.answers["POST threads None"] = {"error": "HTTP 502"}
