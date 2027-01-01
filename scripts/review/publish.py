@@ -7,7 +7,8 @@ review go under it. The body does not change when it has the review of a newer
 commit. Important findings and at most three nits become review comments. The
 summary lists the pre-existing faults, and the findings on a line that the diff
 does not show, because GitHub rejects a comment there. When the model job could
-not check for repeats, only the job summary has the findings.
+not check for repeats, only the job summary has the findings. The summary also names
+the shared files that the review did not see.
 
 Fails when the review did not complete, or when GitHub rejects the PR body or the
 comments. The job summary then has what GitHub rejected.
@@ -32,6 +33,7 @@ MAX_BODY = 60000
 def load(path):
     """Reads the result, and treats a missing or malformed one as not completed."""
     incomplete = {"complete": False, "reason": "The review job wrote no result.", "summary": "", "findings": [], "hold": False}
+    incomplete["missing"] = ""
     try:
         data = json.loads(path.read_text())
         result = {
@@ -40,6 +42,7 @@ def load(path):
             "summary": str(data["summary"]),
             "findings": checked(data["findings"]),
             "hold": data["hold"] is True,
+            "missing": str(data.get("missing") or ""),
         }
     except (OSError, ValueError, KeyError, TypeError):
         return incomplete
@@ -138,10 +141,10 @@ def write_body(path, pr, result, elsewhere, existing, note):
 
 def publish(result):
     repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
-    run_url, note = os.environ["RUN_URL"], ""
+    run_url, note = os.environ["RUN_URL"], "".join(f"\n\n{line}" for line in result["missing"].splitlines())
     if result["hold"] and result["findings"]:
         write_job_summary("Findings that can repeat an earlier comment", result["findings"])
-        note = f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
+        note += f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
         result["findings"] = []
     comments, elsewhere, existing = select(result["findings"])
 

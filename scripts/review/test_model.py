@@ -83,6 +83,15 @@ class ModelTest(ScriptTest):
         self.assertIn("`rules/REVIEW.md`", prompt)
         self.assertNotIn("CLAUDE.md", prompt)
 
+    def test_names_the_shared_files_that_are_missing(self):
+        _, result = self.run_model()
+        self.assertEqual(result["missing"], "")
+        self.assertNotIn("is not complete", self.log("claude")[0]["arguments"][1])
+        (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
+        _, result = self.run_model()
+        self.assertEqual(result["missing"], "The review cannot see `v4`.")
+        self.assertTrue(self.log("claude")[2]["arguments"][1].endswith("The review cannot see `v4`."))
+
     def test_fails_without_the_key(self):
         del self.env["ANTHROPIC_API_KEY"]
         self.assert_incomplete("The secret ANTHROPIC_API_KEY is empty.")

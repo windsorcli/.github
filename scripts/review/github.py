@@ -110,10 +110,10 @@ def set_output(name, value):
         file.write(f"{name}={value}\n")
 
 
-def annotate(message):
-    """Prints an error on one line, so its text cannot start a second workflow command."""
+def annotate(message, level="error"):
+    """Prints an annotation on one line, so its text cannot start a second workflow command."""
     text = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    print(f"::error::{text}", flush=True)
+    print(f"::{level}::{text}", flush=True)
 
 
 def fail(message):
