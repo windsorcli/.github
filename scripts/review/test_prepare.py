@@ -263,6 +263,8 @@ class PrepareTest(ScriptTest):
         lines = [
             f"uses: other/.github/.github/workflows/a.yaml@{sha}",
             f"uses: windsorcli/.github-other/a.yaml@{sha}",
+            f"uses: evilwindsorcli/.github/.github/workflows/a.yaml@{sha}",
+            f"uses: evil-windsorcli/.github/.github/workflows/a.yaml@{sha}",
             'extends: "github>other/.github#v1"',
             'extends: "github>windsorcli/.github-other#v1"',
         ]

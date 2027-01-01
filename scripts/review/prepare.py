@@ -45,7 +45,7 @@ RULES = ("CLAUDE.md", "REVIEW.md")
 
 SHARED = "windsorcli/.github"
 SHARED_USE = re.compile(
-    r"""windsorcli/\.github/[^\s"'@]+@([^\s"'#]+)|github>windsorcli/\.github(?:[/:][^\s"'#]*)?\#([^\s"']+)""",
+    r"""(?<![\w./-])windsorcli/\.github/[^\s"'@]+@([^\s"'#]+)|github>windsorcli/\.github(?:[/:][^\s"'#]*)?\#([^\s"']+)""",
     re.IGNORECASE,
 )
 SHARED_REF = re.compile(r"[0-9a-f]{40}|v[0-9]{1,5}(\.[0-9]{1,5}){0,2}")
