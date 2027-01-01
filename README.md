@@ -102,7 +102,7 @@ The workflow sets its own concurrency group, so the caller MUST NOT set one. A n
 
 The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
 
-The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`. A review gets at most four refs and 5 MB. When it cannot get a ref, the run shows a warning and the review continues without those files. It reads no other repository.
+The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the PR summary names the ref and the reason. It reads no other repository.
 
 ### New CLI version
 

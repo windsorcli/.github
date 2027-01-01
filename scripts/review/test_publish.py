@@ -60,6 +60,11 @@ class PublishTest(ScriptTest):
         self.assertEqual(self.comments(), [])
         self.assertIn("- `main.txt:40`: The new line is wrong. **How it fails:** Read line 2.", self.body())
 
+    def test_names_the_shared_files_that_the_review_did_not_see(self):
+        self.publish(finding(line=40), missing="It cannot see `v4`.\nIt cannot see `v5`.")
+        self.assertIn("The new line is wrong.", self.body())
+        self.assertIn("\n\nIt cannot see `v4`.\n\nIt cannot see `v5`.\n", self.body())
+
     def test_does_not_post_its_own_comment_twice(self):
         self.publish(finding(in_diff=True))
         posted = self.comments()[0]

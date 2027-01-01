@@ -197,7 +197,7 @@ class PrepareTest(ScriptTest):
                 self.assertFalse(self.workspace.exists())
 
     def share(self, files, *tags):
-        """Commits files to the shared repository, and returns the SHA."""
+        """Commits files to the main branch of the shared repository, and returns the SHA."""
         shared = self.root / "windsorcli" / ".github.git"
         if not shared.exists():
             shared.mkdir(parents=True)
@@ -236,6 +236,7 @@ class PrepareTest(ScriptTest):
         self.assertEqual((files / ".github" / "workflows" / "a.yaml").read_text(), "jobs: {}\n")
         self.assertEqual((files / "scripts" / "a.py").read_text(), "pass\n")
         self.assertNotIn("::warning::", done.stdout)
+        self.assertFalse((self.workspace / "missing.txt").exists())
         self.assertEqual(list(self.workspace.rglob(".git")), [])
 
     def test_writes_the_shared_files_of_a_preset_tag(self):
@@ -256,7 +257,7 @@ class PrepareTest(ScriptTest):
                 done = self.prepare()
                 self.assert_reviewed(done)
                 self.assertEqual(self.shared(), [])
-                self.assertIn("::warning::The review cannot see windsorcli/.github at", done.stdout)
+                self.assertIn("::warning::The review cannot see `windsorcli/.github` at", done.stdout)
 
     def test_reads_no_other_repository(self):
         sha = self.share({"a.txt": "a\n"}, "v1")
@@ -286,7 +287,7 @@ class PrepareTest(ScriptTest):
         done = self.prepare()
         self.assert_reviewed(done)
         self.assertEqual(self.shared(), ["v1", "v2", "v3", "v6"])
-        self.assertIn("at v4, v5: a review gets at most 4 refs", done.stdout)
+        self.assertIn("at `v4`, `v5`: a review gets at most 4 refs", done.stdout)
 
     def test_limits_the_size_of_the_shared_files(self):
         self.share({"a.txt": "a\n"}, "v1")
@@ -295,18 +296,44 @@ class PrepareTest(ScriptTest):
         done = self.prepare()
         self.assert_reviewed(done)
         self.assertEqual(self.shared(), ["v1"])
-        self.assertIn("at v2: the files are over the size limit", done.stdout)
+        self.assertIn("at `v2`: the files are over the size limit", done.stdout)
 
     def test_reviews_without_shared_files_that_git_cannot_fetch(self):
         self.use("a" * 40)
-        for name in ("no repository", "no commit"):
-            with self.subTest(name):
+        for reason in ("Git could not fetch the repository", "no branch or tag of the repository has it"):
+            with self.subTest(reason):
                 shutil.rmtree(self.workspace, ignore_errors=True)
                 done = self.prepare()
                 self.assert_reviewed(done)
                 self.assertEqual(self.shared(), [])
-                self.assertIn(f"at {'a' * 40}: Git could not write the files", done.stdout)
+                text = f"The review cannot see `windsorcli/.github` at `{'a' * 40}`: {reason}."
+                self.assertIn(f"::warning::{text}", done.stdout)
+                self.assertEqual((self.workspace / "missing.txt").read_text(), f"{text}\n")
             self.share({"a.txt": "a\n"})
+
+    def test_refuses_a_shared_commit_that_no_branch_or_tag_has(self):
+        self.share({"a.txt": "a\n"}, "v1")
+        shared = self.root / "windsorcli" / ".github.git"
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true", repo=shared)
+        fork = self.git("commit-tree", "HEAD^{tree}", "-m", "fork", repo=shared)
+        self.git("update-ref", "refs/pull/1/head", fork, repo=shared)
+        self.use("v1", fork)
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), ["v1"])
+        self.assertIn(f"at `{fork}`: no branch or tag of the repository has it", done.stdout)
+
+    def test_ignores_the_git_attributes_of_the_shared_files(self):
+        self.share({"a.txt": "$Id$\n"})
+        sha = self.share({".gitattributes": "*.txt ident text eol=crlf\n"})
+        self.use(sha)
+        self.assert_reviewed(self.prepare())
+        self.assertEqual((self.workspace / "shared" / sha / "a.txt").read_bytes(), b"$Id$\n")
+
+    def test_writes_no_markdown_of_a_refused_ref(self):
+        self.use("`<b>x</b>]\u0007(y)")
+        self.assert_reviewed(self.prepare())
+        self.assertIn("at `??b?x?/b????y?`: a ref must be", (self.workspace / "missing.txt").read_text())
 
     def test_keeps_the_shared_files_in_their_folder(self):
         self.share({"a.txt": "a\n"})
@@ -324,7 +351,7 @@ class PrepareTest(ScriptTest):
         link = self.workspace / "shared" / "v1" / "link"
         self.assertFalse(link.is_symlink())
         self.assertEqual(link.read_text(), "/etc/passwd")
-        self.assertIn("at v2: Git could not write the files", done.stdout)
+        self.assertIn("at `v2`: Git could not write the files", done.stdout)
         self.assertEqual(list(self.root.rglob("escaped.txt")), [])
 
     def test_a_push_gets_no_shared_files(self):

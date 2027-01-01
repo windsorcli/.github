@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Runs Claude on a workspace that prepare.py wrote, and writes one JSON result.
 
-  review   {"complete", "reason", "summary", "findings", "hold"} for publish.py;
-           "hold" means that the findings can repeat an earlier thread
+  review   {"complete", "reason", "summary", "findings", "hold", "missing"} for
+           publish.py; "hold" means that the findings can repeat an earlier thread,
+           and "missing" names the shared files that the review did not see
   threads  the IDs of the threads whose fault is gone, for resolve.py
   summary  {"summary"} of the PR after a push, for refresh.py
 
@@ -106,12 +107,20 @@ def write_numbered(path, items, fields):
     path.write_text(json.dumps(rows, indent=2))
 
 
+def missing_files(workspace):
+    """Returns the text of missing.txt, or an empty string."""
+    path = workspace / "missing.txt"
+    return path.read_text().strip() if path.exists() else ""
+
+
 def find(workspace):
     """Runs /code-review and returns its findings."""
     rules = [f"`rules/{path.name}`" for path in sorted((workspace / "rules").iterdir())]
     prompt = (PROMPTS / "review.md").read_text().strip().replace("{effort}", os.environ["EFFORT"])
     if rules:
         prompt += f" Follow the rules of this repository in {' and '.join(rules)}."
+    if missing := missing_files(workspace):
+        prompt += f"\n\n`shared/` is not complete:\n\n{missing}"
     reply = ask("review", prompt, workspace, os.environ["REVIEW_MODEL"], os.environ["REVIEW_BUDGET_USD"], 1080)
     try:
         findings = checked(json_block(reply))
@@ -157,6 +166,7 @@ def summarize(workspace, *more):
 
 def review(workspace):
     result = {"complete": False, "reason": "", "summary": "", "findings": [], "hold": True}
+    result["missing"] = missing_files(workspace)
     try:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise Incomplete(NO_KEY)
