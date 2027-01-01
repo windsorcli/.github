@@ -76,6 +76,17 @@ class PrepareTest(ScriptTest):
         self.assertIn("+$Id$", (self.workspace / "diff.patch").read_text())
         self.assertEqual((self.workspace / "head" / "main.txt").read_text(), "one\n$Id$\n")
 
+    def test_uses_the_git_attributes_of_the_base_branch(self):
+        self.git("checkout", "--quiet", "main")
+        self.write(".gitattributes", "*.lock -diff\n")
+        self.commit("attributes")
+        self.write("a.lock", "generated\n")
+        self.answer_pr(sha=self.commit("lock"))
+        self.git("branch", "--force", "change")
+        self.git("reset", "--quiet", "--hard", "HEAD^")
+        self.prepare()
+        self.assertIn("Binary files /dev/null and b/a.lock differ", (self.workspace / "diff.patch").read_text())
+
     def test_writes_a_symlink_as_a_plain_file(self):
         os.symlink("/etc/passwd", self.repo / "link")
         self.answer_pr(sha=self.commit("link"))
@@ -130,10 +141,10 @@ class PrepareTest(ScriptTest):
         self.answers["POST threads None"] = thread_page(
             [thread(1), thread(2, resolved=True), thread(3, "github-actions", "person", resolved=True)], "next"
         )
-        self.answers["POST threads next"] = thread_page([thread(4, "person"), thread(5, "github-actions-fan")])
+        self.answers["POST threads next"] = thread_page([thread(4, "person"), thread(5, "github-actions-fan"), thread(6)])
         self.prepare()
         threads = json.loads((self.workspace / "threads.json").read_text())
-        self.assertEqual([item["id"] for item in threads], ["PRRT_1", "PRRT_3"])
+        self.assertEqual([item["id"] for item in threads], ["PRRT_1", "PRRT_3", "PRRT_6"])
 
     def test_lists_only_open_threads_for_a_push(self):
         self.answers["POST threads None"] = thread_page([thread(1), thread(2, "github-actions", "person")])
