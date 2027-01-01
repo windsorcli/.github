@@ -3,7 +3,8 @@ import os
 import subprocess
 import unittest
 
-from fakes import ScriptTest, thread, thread_page
+from fakes import CALLOUT, ScriptTest, thread, thread_page
+from summary import END, START
 
 COMMENTED = "2027-01-01T12:00:00Z"
 
@@ -35,9 +36,9 @@ class PrepareTest(ScriptTest):
         self.git("commit", "--quiet", "--message", message)
         return self.git("rev-parse", "HEAD")
 
-    def answer_pr(self, head_repo="o/r", sha=None):
+    def answer_pr(self, head_repo="o/r", sha=None, body=None):
         head = {"sha": sha or self.head, "ref": "fix/a&b", "repo": head_repo and {"full_name": head_repo}}
-        self.answers["GET repos/o/r/pulls/7"] = {"body": {"head": head, "base": {"ref": "main"}}}
+        self.answers["GET repos/o/r/pulls/7"] = {"body": {"body": body, "head": head, "base": {"ref": "main"}}}
 
     def answer_push(self, timestamp, sha=None, repo="o/r"):
         path = f"GET repos/{repo}/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=1"
@@ -162,17 +163,36 @@ class PrepareTest(ScriptTest):
         threads = json.loads((self.workspace / "threads.json").read_text())
         self.assertEqual([item["id"] for item in threads], ["PRRT_2"])
 
+    def reviewed(self, commit):
+        return f"Text.\n\n{START}\n\n{CALLOUT}\n\nReviewed commit {commit}.\n\n{END}\n"
+
     def test_lists_only_open_threads_for_a_push(self):
         self.answers["POST threads None"] = thread_page([thread(1), thread(2, "github-actions", "person")])
-        self.prepare("--open-threads-only")
+        self.prepare("--push")
         threads = json.loads((self.workspace / "threads.json").read_text())
         self.assertEqual([item["id"] for item in threads], ["PRRT_1"])
-        self.assertEqual(self.outputs()["open-threads"], "1")
+        self.assertEqual((self.outputs()["open-threads"], self.outputs()["refresh"]), ("1", "false"))
 
-    def test_stops_early_for_a_push_with_no_open_thread(self):
-        self.assertEqual(self.prepare("--open-threads-only").returncode, 0)
-        self.assertEqual(self.outputs(), {"pr-number": "7", "open-threads": "0"})
-        self.assertFalse(self.workspace.exists())
+    def test_a_push_with_no_open_thread_refreshes_the_summary(self):
+        self.answer_pr(body=self.reviewed("a" * 40))
+        self.assertEqual(self.prepare("--push").returncode, 0)
+        expected = {"pr-number": "7", "open-threads": "0", "refresh": "true", "head-sha": self.head}
+        self.assertEqual(self.outputs(), expected)
+        self.assertIn("+two", (self.workspace / "diff.patch").read_text())
+
+    def test_a_push_with_nothing_to_do_stops_early(self):
+        warning = self.reviewed(self.head).replace("[!NOTE]", "[!WARNING]").replace("Reviewed commit", "See")
+        for name, body in {
+            "no body": None,
+            "no block": "Text.",
+            "incomplete review": warning,
+            "summary of the head": self.reviewed(self.head),
+        }.items():
+            with self.subTest(name):
+                self.answer_pr(body=body)
+                self.assertEqual(self.prepare("--push").returncode, 0)
+                self.assertEqual(self.outputs(), {"pr-number": "7", "open-threads": "0", "refresh": "false"})
+                self.assertFalse(self.workspace.exists())
 
 
 if __name__ == "__main__":

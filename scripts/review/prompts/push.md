@@ -1,0 +1,1 @@
+No review read this commit. `findings.json` has only the open comments of a review of an earlier commit, each with a `path`, a `line`, and a `body`, and the code can already have the repair. Do not write what a review found, or that it found no fault.

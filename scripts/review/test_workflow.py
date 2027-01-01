@@ -127,9 +127,34 @@ class ConcurrencyTest(unittest.TestCase):
                 self.assertEqual(group(changed(comment, path, value)), "claude-review-99-review")
 
 
+class PushTest(unittest.TestCase):
+    """A push has two parts, and a failure of one does not stop the other."""
+
+    def steps(self, job):
+        return dict(re.findall(r"^      - name: (.*)\n((?:(?:        .*)?\n)+)", JOBS[job], re.MULTILINE))
+
+    def test_each_writer_needs_only_its_own_artifact(self):
+        for job, output in (("resolve-threads", "threads"), ("refresh-summary", "summary")):
+            with self.subTest(job):
+                condition = f"if: ${{{{ !cancelled() && needs.check-threads.outputs.{output} != '' }}}}"
+                self.assertIn(condition, JOBS[job])
+
+    def test_the_summary_runs_after_a_failed_thread_check(self):
+        steps = self.steps("check-threads")
+        self.assertIn("if: ${{ !cancelled() && steps.install.outcome == 'success' && "
+                      "steps.prepare.outputs.refresh == 'true' }}", steps["Summarize the PR"])
+        self.assertIn("if: ${{ !cancelled() && steps.summary.outcome == 'success' }}", steps["Upload the summary"])
+
+    def test_the_two_writers_of_the_body_share_a_queue(self):
+        queues = [re.search(r"^    concurrency:\n((?:      .*\n)+)", JOBS[job], re.MULTILINE)[1]
+                  for job in ("publish", "refresh-summary")]
+        self.assertEqual(queues[0].replace("needs.review.", "needs.check-threads."), queues[1])
+        self.assertIn("queue: max", queues[0])
+
+
 class TrustTest(unittest.TestCase):
     def test_no_job_has_both_the_key_and_a_write_token(self):
-        self.assertEqual(set(JOBS), {"review", "publish", "check-threads", "resolve-threads"})
+        self.assertEqual(set(JOBS), {"review", "publish", "check-threads", "resolve-threads", "refresh-summary"})
         for name, text in JOBS.items():
             with self.subTest(name):
                 self.assertNotEqual("secrets." in text, ": write" in text)

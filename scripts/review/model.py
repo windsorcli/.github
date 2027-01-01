@@ -4,6 +4,7 @@
   review   {"complete", "reason", "summary", "findings", "hold"} for publish.py;
            "hold" means that the findings can repeat an earlier thread
   threads  the IDs of the threads whose fault is gone, for resolve.py
+  summary  {"summary"} of the PR after a push, for refresh.py
 
 Claude can only read files in the workspace. It has no shell, and it loads no
 settings, plugins, CLAUDE.md, or MCP servers. This script discards the result
@@ -27,6 +28,7 @@ PROMPTS = Path(__file__).parent / "prompts"
 CREDENTIAL = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{10,}|gh[pour]_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9._-]{20,}|github_pat_[A-Za-z0-9_]{20,}"
 )
+DISCARDED = "The output had a credential pattern, and the workflow discarded it."
 NO_KEY = (
     "The secret ANTHROPIC_API_KEY is empty. Add this repository to the access list of the "
     "organization secret, and pass the secret by name in the caller."
@@ -82,9 +84,9 @@ def ask(name, prompt, workspace, model, budget, timeout):
     return answer.get("result") or ""
 
 
-def check(name, workspace):
-    """Runs a small call with the prompt file of that name."""
-    prompt = (PROMPTS / f"{name}.md").read_text()
+def check(name, workspace, *more):
+    """Runs a small call with the prompt file of that name, and with the text of `more` files after it."""
+    prompt = "\n".join((PROMPTS / f"{file}.md").read_text() for file in (name, *more))
     return ask(name, prompt, workspace, os.environ["CHECK_MODEL"], os.environ["CHECK_BUDGET_USD"], 420)
 
 
@@ -136,9 +138,9 @@ def without_repeats(findings, workspace):
     return findings
 
 
-def summarize(workspace):
+def summarize(workspace, *more):
     """Returns the callout for the PR body, without text before or after it."""
-    lines = check("summary", workspace).splitlines()
+    lines = check("summary", workspace, *more).splitlines()
     starts = [n for n, line in enumerate(lines) if line.strip() == "> [!NOTE]"]
     if not starts:
         raise Incomplete("The summary call gave no summary.")
@@ -166,8 +168,7 @@ def review(workspace):
     except Incomplete as error:
         result["reason"] = str(error)
     if any(has_credential(text) for text in strings(result)):
-        reason = "The output had a credential pattern, and the workflow discarded it."
-        result = {"complete": False, "reason": reason, "summary": "", "findings": [], "hold": True}
+        result = {"complete": False, "reason": DISCARDED, "summary": "", "findings": [], "hold": True}
     return result, result["reason"]
 
 
@@ -183,9 +184,23 @@ def check_threads(workspace):
     return [thread["id"] for n, thread in enumerate(threads, 1) if n in fixed], ""
 
 
+def summarize_push(workspace):
+    threads = json.loads((workspace / "threads.json").read_text())
+    write_numbered(workspace / "findings.json", threads, ("path", "line", "body"))
+    try:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise Incomplete(NO_KEY)
+        text = summarize(workspace, "push")
+        if has_credential(text):
+            raise Incomplete(DISCARDED)
+    except Incomplete as error:
+        return {"summary": ""}, str(error)
+    return {"summary": text}, ""
+
+
 if __name__ == "__main__":
     mode, workspace, out = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3])
-    result, error = {"review": review, "threads": check_threads}[mode](workspace)
+    result, error = {"review": review, "threads": check_threads, "summary": summarize_push}[mode](workspace)
     out.write_text(json.dumps(result))
     set_output("written", "true")
     if error:

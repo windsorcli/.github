@@ -11,9 +11,10 @@ The workspace gets these files. Nothing in it is run, and it has no .git.
 A symlink in the PR becomes a file that holds the link target. The diff and the
 files use the Git attributes of the base branch.
 
-Sets the outputs pr-number, head-sha, and open-threads. With --open-threads-only,
-it stops before the fetch when no bot thread is open, and threads.json has only
-the open threads.
+Sets the outputs pr-number, head-sha, and open-threads. With --push, threads.json
+has only the open threads, and the output refresh is "true" when the PR body has
+the summary of a completed review for another commit. It then stops before the
+fetch when no bot thread is open and refresh is "false".
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER. ALLOW_FORKS is "true" to accept a PR from a
 fork. With COMMENTED_AT, the last push to the PR branch must be older than that
@@ -28,9 +29,9 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import quote
 
-from github import GitHubError, bot_threads, fail, gh, open_threads, pr_number, set_output
+from github import GitHubError, bot_threads, fail, gh, open_threads, pr_number, pushes, set_output
+from summary import read
 
 RULES = ("CLAUDE.md", "REVIEW.md")
 
@@ -38,8 +39,7 @@ RULES = ("CLAUDE.md", "REVIEW.md")
 def check_push_time(pr, commented_at):
     """Stops when the PR head was pushed after the comment that asks for the review."""
     head = pr["head"]
-    ref = quote(f"refs/heads/{head['ref']}", safe="")
-    last = gh(f"repos/{head['repo']['full_name']}/activity?ref={ref}&per_page=1")
+    last = pushes(head, 1)
     if not last or last[0]["after"] != head["sha"]:
         fail(f"GitHub does not show when {head['sha']} was pushed. Comment /review again in a minute.")
     if datetime.fromisoformat(last[0]["timestamp"]) > datetime.fromisoformat(commented_at):
@@ -90,16 +90,12 @@ def write_files(remote, base_ref, head_sha, workspace):
                 (workspace / "rules" / name).write_bytes(content[: int(header.split()[2])])
 
 
-def prepare(workspace, open_only=False):
+def prepare(workspace, push=False):
     repo, number = os.environ["GH_REPO"], pr_number()
     threads = bot_threads(repo, number)
     still_open = open_threads(threads)
     set_output("pr-number", number)
     set_output("open-threads", len(still_open))
-    if open_only and not still_open:
-        print("No bot thread is open.")
-        return
-
     pr = gh(f"repos/{repo}/pulls/{number}")
     head_repo = (pr["head"]["repo"] or {}).get("full_name")
     if head_repo != repo and (os.environ.get("ALLOW_FORKS") != "true" or not head_repo):
@@ -110,9 +106,17 @@ def prepare(workspace, open_only=False):
     if os.environ.get("COMMENTED_AT"):
         check_push_time(pr, os.environ["COMMENTED_AT"])
 
+    if push:
+        shown = read(pr["body"])
+        refresh = bool(shown) and shown["summarized"] != head_sha
+        set_output("refresh", "true" if refresh else "false")
+        if not still_open and not refresh:
+            print("No bot thread is open, and the PR body has no summary to refresh.")
+            return
+
     remote = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}.git"
     write_files(remote, pr["base"]["ref"], head_sha, workspace)
-    relevant = still_open if open_only else [t for t in threads if not t["resolved"] or t["answered"]]
+    relevant = still_open if push else [t for t in threads if not t["resolved"] or t["answered"]]
     (workspace / "threads.json").write_text(json.dumps(relevant, indent=2))
     set_output("head-sha", head_sha)
 
@@ -120,9 +124,9 @@ def prepare(workspace, open_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--open-threads-only", action="store_true")
+    parser.add_argument("--push", action="store_true")
     arguments = parser.parse_args()
     try:
-        prepare(arguments.workspace.resolve(), arguments.open_threads_only)
+        prepare(arguments.workspace.resolve(), arguments.push)
     except GitHubError as error:
         fail(error)

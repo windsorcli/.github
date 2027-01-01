@@ -1,5 +1,6 @@
 paths:
   .github/workflows/{claude-review,image-vulnerability-scan}.yaml:
     ignore:
-      # actionlint does not know these job context properties yet.
+      # actionlint does not know these job context properties and this key yet.
       - 'property "workflow_(repository|sha)" is not defined'
+      - 'unexpected key "queue" for "concurrency" section'

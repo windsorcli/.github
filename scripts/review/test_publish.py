@@ -3,7 +3,8 @@ import unittest
 
 from fakes import CALLOUT, ScriptTest, finding, thread, thread_page
 from findings import diff_lines
-from publish import END, MAX_BODY, START, new_body
+from publish import MAX_BODY, new_body
+from summary import END, START
 
 PR = "repos/o/r/pulls/7"
 

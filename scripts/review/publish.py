@@ -2,7 +2,8 @@
 """Posts the result of model.py on the PR. No model runs in this job.
 
 The summary goes into the PR body, between two markers, and replaces the summary
-of the last review. Important findings and at most three nits become review
+of the last review. A summary of a newer commit stays, and the findings of this
+review go under it. Important findings and at most three nits become review
 comments. The summary lists the pre-existing faults, and the findings on a line
 that the diff does not show, because GitHub rejects a comment there. When the
 model job could not check for repeats, only the job summary has the findings.
@@ -15,15 +16,13 @@ Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY.
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 from findings import SEVERITIES, checked
 from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number
+from summary import NEWER, find, is_newer, read, render, wrap
 
-START = "<!-- claude-code-review:summary -->"
-END = "<!-- /claude-code-review:summary -->"
 MAX_NITS = 3
 MAX_BODY = 65536
 
@@ -78,24 +77,19 @@ def list_items(title, findings, scenarios=("important",)):
     return f"\n\n**{title}**\n\n" + "\n".join(rows)
 
 
-def summary_block(result, elsewhere, existing, head_sha, run_url, note=""):
-    if result["complete"]:
-        text = result["summary"]
-        footer = f"\n\nReviewed commit {head_sha}."
-    else:
-        text = "\n>\n".join(["> [!WARNING]", "> **Review did not complete**", f"> {' '.join(result['reason'].split())}"])
-        footer = f"\n\nSee the [run]({run_url}). Comment `/review` to start it again."
-    text += list_items("Findings on lines outside the diff", elsewhere)
-    text += list_items("Faults that were there before this PR", existing)
-    text += note
-    # A marker in the text would end the block early at the next review.
-    text = text.replace("<!--", "<!\u200b--")
-    return f"{START}\n\n{text}{footer}\n\n{END}\n"
+def warning(reason, findings, newer, run_url):
+    """Returns the block of a review that did not complete. A refresh does not change it."""
+    lines = ["> [!WARNING]", "> **Review did not complete**", f"> {' '.join(reason.split())}"]
+    link = f"See the [run]({run_url}). Comment `/review` to start it again."
+    return wrap("\n>\n".join(lines), findings, NEWER if newer else "", link)
 
 
 def new_body(body, block):
-    pattern = re.escape(START) + r".*?" + re.escape(END) + r"\s*"
-    rest = re.sub(pattern, "", body or "", flags=re.DOTALL).rstrip()
+    """Puts the block at the end of the body, in place of the old one."""
+    body = body or ""
+    if old := find(body):
+        body = body[: old.start()] + body[old.end() :].lstrip()
+    rest = body.rstrip()
     return f"{rest}\n\n{block}" if rest else block
 
 
@@ -114,13 +108,30 @@ def publish(result):
     except GitHubError:
         write_job_summary("Findings that are not posted", result["findings"])
         raise
-    if pr["head"]["sha"] != head_sha:
-        note += "\n\nThe PR has newer commits. Comment `/review` to review them."
-    body = new_body(pr["body"], summary_block(result, elsewhere, existing, head_sha, run_url, note))
+    callout, summarized, shown = result["summary"], head_sha, read(pr["body"])
+    if result["complete"] and shown:
+        try:
+            replace = is_newer(head_sha, shown["summarized"], pr["head"])
+        except GitHubError as error:
+            annotate(f"The PR body keeps the summary of {shown['summarized']}, because the order of the commits is unknown. {error}")
+            replace = accepted = False
+        if not replace:
+            callout, summarized = shown["callout"], shown["summarized"]
+
+    def body_with(findings):
+        if result["complete"]:
+            block = render(callout, findings, head_sha, summarized, pr["head"]["sha"])
+        else:
+            block = warning(result["reason"], findings, pr["head"]["sha"] != head_sha, run_url)
+        return new_body(pr["body"], block + "\n")
+
+    lists = list_items("Findings on lines outside the diff", elsewhere)
+    lists += list_items("Faults that were there before this PR", existing)
+    body = body_with((lists + note).strip())
     if len(body) > MAX_BODY:
         write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
         note += f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
-        body = new_body(pr["body"], summary_block(result, [], [], head_sha, run_url, note))
+        body = body_with(note.strip())
     try:
         gh(f"repos/{repo}/pulls/{number}", "PATCH", {"body": body})
         print("Wrote the summary into the PR body.")

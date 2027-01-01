@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 BOTS = {"github-actions", "claude"}
 
@@ -47,6 +48,14 @@ def graphql(query, **variables):
     if answer.get("errors"):
         raise GitHubError(f"graphql: {answer['errors'][0].get('message')}")
     return answer["data"]
+
+
+def pushes(head, count):
+    """Returns the last pushes to the branch of a PR, the newest first. `head` is the head object of the PR."""
+    if not head["repo"]:
+        raise GitHubError("The repository of the PR branch does not exist.")
+    ref = quote(f"refs/heads/{head['ref']}", safe="")
+    return gh(f"repos/{head['repo']['full_name']}/activity?ref={ref}&per_page={count}")
 
 
 def is_bot(comment):
