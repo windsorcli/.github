@@ -58,7 +58,7 @@ class ModelTest(ScriptTest):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(result["findings"], [finding(in_diff=True)])
         self.assertEqual(result["summary"], CALLOUT)
-        self.assertTrue(result["complete"])
+        self.assertEqual((result["complete"], result["hold"]), (True, False))
 
     def test_gives_the_model_only_read_tools(self):
         self.run_model()
@@ -187,13 +187,13 @@ class ModelTest(ScriptTest):
         self.assertEqual([f["summary"] for f in result["findings"]], ["Another fault."])
         self.assertNotIn("PRRT_1", (self.workspace / "earlier.json").read_text())
 
-    def test_does_not_post_when_the_check_for_repeats_fails(self):
+    def test_holds_the_findings_when_the_check_for_repeats_fails(self):
         self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])
         for text in ("None.", block([2]), block([True]), block({"1": 1})):
             with self.subTest(text=text):
                 self.replies["Find the new"] = reply(text)
                 _, result = self.assert_incomplete("The repeats call gave")
-                self.assertEqual(result["findings"], [])
+                self.assertEqual((len(result["findings"]), result["hold"]), (1, True))
 
     def test_names_the_repaired_threads(self):
         threads = [{"id": f"PRRT_{n}", "path": "main.txt", "line": n, "body": "Fault."} for n in (1, 2)]

@@ -86,7 +86,7 @@ jobs:
 |---|---|
 | PR opened or marked ready | A full review. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
 | Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. |
-| Comment that starts with `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
+| Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
 | `workflow_dispatch` with a PR number | A full review. |
 
 | Input | Default | Use |

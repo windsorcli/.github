@@ -1,6 +1,7 @@
 """Checks the start conditions and the trust boundary in claude-review.yaml."""
 
 import copy
+import json
 import re
 import unittest
 from pathlib import Path
@@ -59,7 +60,8 @@ def evaluate(expression, github):
     functions = {
         "contains": lambda items, item: item in items,
         "startsWith": lambda text, start: (text or "").startswith(start),
-        "fromJSON": lambda text: re.findall(r'"(\w+)"', text),
+        "fromJSON": lambda text: json.loads(text, strict=False),
+        "format": lambda text, value: text.replace("{0}", value or ""),
     }
     return eval(" ".join(code.split()), {"__builtins__": {}}, functions)
 
@@ -98,9 +100,12 @@ class StartTest(unittest.TestCase):
 
     def test_a_review_comment(self):
         self.assert_starts(COMMENT_EVENT, "review")
+        for body in ("/review again", "/review\r\nplease", "/review\nplease"):
+            self.assert_starts(changed(COMMENT_EVENT, "comment.body", body), "review")
+        for body in ("/reviewers", "/reviewed, thanks", "Please run /review", ""):
+            self.assert_starts(changed(COMMENT_EVENT, "comment.body", body))
         for association in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"):
             self.assert_starts(changed(COMMENT_EVENT, "comment.author_association", association))
-        self.assert_starts(changed(COMMENT_EVENT, "comment.body", "Please run /review"))
         self.assert_starts(changed(COMMENT_EVENT, "issue.pull_request", None))
 
     def test_a_dispatch(self):
@@ -117,7 +122,7 @@ class ConcurrencyTest(unittest.TestCase):
 
     def test_another_comment_has_its_own_group(self):
         comment = changed(COMMENT_EVENT, "issue.number", 7) | {"run_id": 99}
-        for path, value in (("comment.body", "Thanks!"), ("comment.author_association", "NONE")):
+        for path, value in (("comment.body", "Thanks!"), ("comment.body", "/reviewed"), ("comment.author_association", "NONE")):
             with self.subTest(path):
                 self.assertEqual(group(changed(comment, path, value)), "claude-review-99-review")
 

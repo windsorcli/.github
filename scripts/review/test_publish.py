@@ -13,13 +13,13 @@ class PublishTest(ScriptTest):
         super().setUp()
         self.env |= {"HEAD_SHA": "c" * 40, "RUN_URL": "https://github.example/run/1"}
         self.answers |= {
-            f"GET {PR}": {"body": {"body": "The author's text."}},
+            f"GET {PR}": {"body": {"body": "The author's text.", "head": {"sha": "c" * 40}}},
             f"PATCH {PR}": {"body": {}},
             f"POST {PR}/reviews": {"body": {}},
         }
 
     def publish(self, *findings, **changes):
-        result = {"complete": True, "reason": "", "summary": CALLOUT, "findings": list(findings)} | changes
+        result = {"complete": True, "reason": "", "summary": CALLOUT, "findings": list(findings), "hold": False} | changes
         (self.root / "review.json").write_text(json.dumps(result))
         return self.run_script("publish.py", self.root / "review.json")
 
@@ -57,7 +57,7 @@ class PublishTest(ScriptTest):
     def test_a_finding_outside_the_diff_is_in_the_summary(self):
         self.publish(finding(line=40))
         self.assertEqual(self.comments(), [])
-        self.assertIn("- `main.txt:40`: The new line is wrong.", self.body())
+        self.assertIn("- `main.txt:40`: The new line is wrong. **How it fails:** Read line 2.", self.body())
 
     def test_does_not_post_its_own_comment_twice(self):
         self.publish(finding(in_diff=True))
@@ -103,12 +103,36 @@ class PublishTest(ScriptTest):
         done = self.publish(finding(in_diff=True))
         self.assertEqual(done.returncode, 1)
         self.assertIn("HTTP 422", done.stdout)
+        self.assertIn("**How it fails:** Read line 2.", (self.root / "job-summary").read_text())
+
+    def test_keeps_the_findings_when_it_cannot_read_the_threads(self):
+        self.answers["POST threads None"] = {"error": "HTTP 502"}
+        done = self.publish(finding(in_diff=True))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.comments(), [])
         self.assertIn("The new line is wrong.", (self.root / "job-summary").read_text())
+
+    def test_holds_findings_that_can_be_repeats(self):
+        found = [finding(in_diff=True), finding(severity="pre_existing")]
+        done = self.publish(*found, hold=True, complete=False, reason="The check failed.")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.comments(), [])
+        self.assertNotIn("The new line is wrong.", self.body())
+        self.assertIn("has 2 findings that are not posted here", self.body())
+        self.assertEqual((self.root / "job-summary").read_text().count("The new line is wrong."), 2)
+
+    def test_names_newer_commits(self):
+        self.publish()
+        self.assertNotIn("newer commits", self.body())
+        self.answers[f"GET {PR}"]["body"]["head"]["sha"] = "d" * 40
+        self.publish()
+        self.assertIn("The PR has newer commits. Comment `/review` to review them.", self.body())
 
     def test_does_not_replace_the_body_when_it_cannot_read_it(self):
         self.answers[f"GET {PR}"] = {"error": "HTTP 502"}
-        self.assertEqual(self.publish().returncode, 1)
+        self.assertEqual(self.publish(finding(in_diff=True)).returncode, 1)
         self.assertEqual(self.sent("PATCH", PR), [])
+        self.assertIn("The new line is wrong.", (self.root / "job-summary").read_text())
 
     def test_moves_long_lists_to_the_job_summary(self):
         self.publish(*[finding(severity="pre_existing", summary="x" * 9000) for _ in range(8)])

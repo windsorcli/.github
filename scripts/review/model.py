@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs Claude on a workspace that prepare.py wrote, and writes one JSON result.
 
-  review   {"complete", "reason", "summary", "findings"} for publish.py
+  review   {"complete", "reason", "summary", "findings", "hold"} for publish.py;
+           "hold" means that the findings can repeat an earlier thread
   threads  the IDs of the threads whose fault is gone, for resolve.py
 
 Claude can only read files in the workspace. It has no shell, and it loads no
@@ -104,7 +105,7 @@ def write_numbered(path, items, fields):
 
 
 def find(workspace):
-    """Runs /code-review and returns the findings that no earlier thread has."""
+    """Runs /code-review and returns its findings."""
     rules = [f"`rules/{path.name}`" for path in sorted((workspace / "rules").iterdir())]
     prompt = (PROMPTS / "review.md").read_text().strip().replace("{effort}", os.environ["EFFORT"])
     if rules:
@@ -119,7 +120,11 @@ def find(workspace):
     for finding in findings:
         finding["file"] = repo_path(finding["file"], workspace)
         finding["in_diff"] = finding["line"] in lines.get(finding["file"], ())
+    return findings
 
+
+def without_repeats(findings, workspace):
+    """Returns the findings that no earlier thread has."""
     fields = ("file", "line", "severity", "summary", "failure_scenario")
     write_numbered(workspace / "findings.json", findings, fields)
     threads = json.loads((workspace / "threads.json").read_text())
@@ -149,18 +154,20 @@ def summarize(workspace):
 
 
 def review(workspace):
-    result = {"complete": False, "reason": "", "summary": "", "findings": []}
+    result = {"complete": False, "reason": "", "summary": "", "findings": [], "hold": True}
     try:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise Incomplete(NO_KEY)
         result["findings"] = find(workspace)
+        result["findings"] = without_repeats(result["findings"], workspace)
+        result["hold"] = False
         result["summary"] = summarize(workspace)
         result["complete"] = True
     except Incomplete as error:
         result["reason"] = str(error)
     if any(has_credential(text) for text in strings(result)):
         reason = "The output had a credential pattern, and the workflow discarded it."
-        result = {"complete": False, "reason": reason, "summary": "", "findings": []}
+        result = {"complete": False, "reason": reason, "summary": "", "findings": [], "hold": True}
     return result, result["reason"]
 
 

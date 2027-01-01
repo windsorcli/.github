@@ -4,7 +4,8 @@
 The summary goes into the PR body, between two markers, and replaces the summary
 of the last review. Important findings and at most three nits become review
 comments. The summary lists the pre-existing faults, and the findings on a line
-that the diff does not show, because GitHub rejects a comment there.
+that the diff does not show, because GitHub rejects a comment there. When the
+model job could not check for repeats, only the job summary has the findings.
 
 Fails when the review did not complete, or when GitHub rejects the PR body or the
 comments. The job summary then has what GitHub rejected.
@@ -29,7 +30,7 @@ MAX_BODY = 65536
 
 def load(path):
     """Reads the result, and treats a missing or malformed one as not completed."""
-    incomplete = {"complete": False, "reason": "The review job wrote no result.", "summary": "", "findings": []}
+    incomplete = {"complete": False, "reason": "The review job wrote no result.", "summary": "", "findings": [], "hold": False}
     try:
         data = json.loads(path.read_text())
         result = {
@@ -37,6 +38,7 @@ def load(path):
             "reason": str(data["reason"]),
             "summary": str(data["summary"]),
             "findings": checked(data["findings"]),
+            "hold": data["hold"] is True,
         }
     except (OSError, ValueError, KeyError, TypeError):
         return incomplete
@@ -69,7 +71,10 @@ def list_items(title, findings):
     rows = []
     for finding in findings:
         place = finding["file"] + (f":{finding['line']}" if finding["line"] else "")
-        rows.append(f"- `{place.replace('`', '')}`: {' '.join(finding['summary'].split())}")
+        row = f"- `{place.replace('`', '')}`: {' '.join(finding['summary'].split())}"
+        if finding["severity"] == "important" and finding["failure_scenario"].strip():
+            row += f" **How it fails:** {' '.join(finding['failure_scenario'].split())}"
+        rows.append(row)
     return f"\n\n**{title}**\n\n" + "\n".join(rows)
 
 
@@ -96,17 +101,26 @@ def new_body(body, block):
 
 def publish(result):
     repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
+    run_url, accepted, note = os.environ["RUN_URL"], True, ""
+    if result["hold"] and result["findings"]:
+        write_job_summary("Findings that can repeat an earlier comment", result["findings"])
+        note = f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
+        result["findings"] = []
     comments, elsewhere, existing = select(result["findings"])
 
-    run_url, accepted = os.environ["RUN_URL"], True
-
-    # A failed read stops the job here, so it cannot replace the author's text.
-    current = gh(f"repos/{repo}/pulls/{number}")["body"]
-    body = new_body(current, summary_block(result, elsewhere, existing, head_sha, run_url))
+    # A failed read stops the job before the PATCH, so it cannot replace the author's text.
+    try:
+        pr = gh(f"repos/{repo}/pulls/{number}")
+    except GitHubError:
+        write_job_summary("Findings that are not posted", result["findings"])
+        raise
+    if pr["head"]["sha"] != head_sha:
+        note += "\n\nThe PR has newer commits. Comment `/review` to review them."
+    body = new_body(pr["body"], summary_block(result, elsewhere, existing, head_sha, run_url, note))
     if len(body) > MAX_BODY:
         write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
-        note = f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
-        body = new_body(current, summary_block(result, [], [], head_sha, run_url, note))
+        note += f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
+        body = new_body(pr["body"], summary_block(result, [], [], head_sha, run_url, note))
     try:
         gh(f"repos/{repo}/pulls/{number}", "PATCH", {"body": body})
         print("Wrote the summary into the PR body.")
@@ -114,26 +128,31 @@ def publish(result):
         write_job_summary("Findings of the summary that GitHub did not accept", elsewhere + existing)
         annotate(f"GitHub rejected the PR body with the summary. {error}")
         accepted = False
-
-    # A second run of this job finds its own comments.
-    known = {(thread["path"], thread["body"]) for thread in bot_threads(repo, number)} if comments else set()
-    payload = [
-        {"path": f["file"], "line": f["line"], "side": "RIGHT", "body": comment_body(f)}
-        for f in comments
-        if (f["file"], comment_body(f)) not in known
-    ]
-    if payload:
-        review = {"commit_id": head_sha, "event": "COMMENT", "comments": payload}
-        try:
-            gh(f"repos/{repo}/pulls/{number}/reviews", "POST", review)
-            print(f"Posted {len(payload)} comments.")
-        except GitHubError as error:
-            write_job_summary("Findings that GitHub did not accept", comments)
-            annotate(f"GitHub rejected the comments. The job summary has them. {error}")
-            accepted = False
+    try:
+        post_comments(repo, number, head_sha, comments)
+    except GitHubError as error:
+        write_job_summary("Findings that are not posted", comments)
+        annotate(f"The comments are not posted. The job summary has them. {error}")
+        accepted = False
     if not result["complete"]:
         annotate(f"The review did not complete. {result['reason']}")
     return result["complete"] and accepted
+
+
+def post_comments(repo, number, head_sha, findings):
+    """Posts the findings, without those that an earlier run of this job posted."""
+    if not findings:
+        return
+    known = {(thread["path"], thread["body"]) for thread in bot_threads(repo, number)}
+    comments = [
+        {"path": f["file"], "line": f["line"], "side": "RIGHT", "body": comment_body(f)}
+        for f in findings
+        if (f["file"], comment_body(f)) not in known
+    ]
+    if comments:
+        review = {"commit_id": head_sha, "event": "COMMENT", "comments": comments}
+        gh(f"repos/{repo}/pulls/{number}/reviews", "POST", review)
+    print(f"Posted {len(comments)} comments.")
 
 
 def write_job_summary(title, findings):
