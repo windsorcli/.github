@@ -3,7 +3,8 @@ import unittest
 
 from fakes import CALLOUT, ScriptTest, finding, thread, thread_page
 from findings import diff_lines
-from publish import END, MAX_BODY, START, new_body
+from publish import MAX_BODY, new_body
+from summary import END, START
 
 PR = "repos/o/r/pulls/7"
 
@@ -137,9 +138,15 @@ class PublishTest(ScriptTest):
     def test_moves_long_lists_to_the_job_summary(self):
         self.publish(*[finding(severity="pre_existing", summary="x" * 9000) for _ in range(8)])
         self.assertLess(len(self.body()), MAX_BODY)
+        self.assertLess(MAX_BODY, 65536 - 5000)
         self.assertIn(CALLOUT, self.body())
         self.assertIn("has 8 more findings that did not fit here", self.body())
         self.assertIn("x" * 9000, (self.root / "job-summary").read_text())
+
+    def test_a_long_description_gets_no_note_about_findings(self):
+        self.answers[f"GET {PR}"]["body"]["body"] = "x" * MAX_BODY
+        self.publish()
+        self.assertNotIn("did not fit here", self.body())
 
     def test_posts_the_comments_when_github_rejects_the_body(self):
         self.answers[f"PATCH {PR}"] = {"error": "HTTP 422"}

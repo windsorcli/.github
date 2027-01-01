@@ -72,7 +72,7 @@ GitHub rejects a push that changes `.github/workflows` when the token cannot wri
 
 ## Claude review
 
-`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR.
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. After a push, a smaller model writes the summary again for the new commit.
 
 Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
 
@@ -85,7 +85,7 @@ jobs:
 | Event | Result |
 |---|---|
 | PR opened or marked ready | A full review. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
-| Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. |
+| Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. It also writes the summary again, when the PR body has the summary of a completed review. The same PRs are skipped. |
 | Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
 | `workflow_dispatch` with a PR number | A full review. |
 
@@ -93,6 +93,8 @@ jobs:
 |---|---|---|
 | `pr-number` | | The PR for a `workflow_dispatch` run. |
 | `allow-forks` | `false` | Accept a PR from a fork for `/review` and `workflow_dispatch`. |
+
+A push does not start a new review. The PR body names the commit of the last review and the commit of the summary, and the findings that it lists are those of the last review. Comment `/review` after a push to review the new commits. A push during the first review gets no new summary, because the PR body has none to replace. The next push or `/review` writes it. "Review did not complete" stays in the PR body until a full review completes.
 
 The workflow sets its own concurrency group, so the caller MUST NOT set one. A newer review of a PR cancels the older one.
 

@@ -208,6 +208,40 @@ class ModelTest(ScriptTest):
         done, ids = self.run_model("threads")
         self.assertEqual((done.returncode, ids), (1, []))
 
+    def test_summarizes_a_push_with_the_open_threads(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Fault."}])
+        done, result = self.run_model("summary")
+        self.assertEqual((done.returncode, result), (0, {"summary": CALLOUT}))
+        (call,) = self.log("claude")
+        prompt, options = call["arguments"][1], call["arguments"]
+        self.assertIn("Do not write what a review found", prompt)
+        self.assertEqual(options[options.index("--model") + 1], "small")
+        self.assertEqual(options[options.index("--tools") + 1], "Read,Grep,Glob")
+        known = json.loads((self.workspace / "findings.json").read_text())
+        self.assertEqual(known, [{"number": 1, "path": "main.txt", "line": 1, "body": "Fault."}])
+
+    def test_summarizes_a_push_after_the_thread_check(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Fault."}])
+        self.replies["Find the review comments"] = reply("No block.")
+        self.assertEqual(self.run_model("threads")[0].returncode, 1)
+        self.assertEqual(self.run_model("summary")[0].returncode, 0)
+
+    def test_a_failed_summary_of_a_push_gives_the_reason(self):
+        for text, reason in (
+            ("No callout.", "gave no summary"),
+            (f"{CALLOUT} {TOKEN}", "credential pattern"),
+            (f"{CALLOUT} key-for-the-test", "credential pattern"),
+        ):
+            with self.subTest(reason):
+                self.replies["Write the summary"] = reply(text)
+                done, result = self.run_model("summary")
+                self.assertEqual((done.returncode, result), (1, {"summary": ""}))
+                self.assertIn("::error::", done.stdout)
+                self.assertIn(reason, done.stdout)
+                self.assertNotIn(TOKEN, done.stdout + done.stderr)
+        del self.env["ANTHROPIC_API_KEY"]
+        self.assertIn("The secret ANTHROPIC_API_KEY is empty.", self.run_model("summary")[0].stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
