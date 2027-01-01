@@ -102,6 +102,8 @@ The workflow sets its own concurrency group, so the caller MUST NOT set one. A n
 
 The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
 
+The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`. A review gets at most four refs and 5 MB. When it cannot get a ref, the run shows a warning and the review continues without those files. It reads no other repository.
+
 ### New CLI version
 
 Renovate opens the PR for a new version of the Claude Code CLI and does not merge it. Before you merge it, review these five PRs with the new version and the model of the workflow. The new version MUST find at least as many of the faults as the old one.

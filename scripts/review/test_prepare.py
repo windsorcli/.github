@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import unittest
 
@@ -24,9 +25,10 @@ class PrepareTest(ScriptTest):
         self.head = self.commit("change")
         self.answer_pr()
 
-    def git(self, *arguments):
+    def git(self, *arguments, repo=None, **options):
         command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments]
-        return subprocess.run(command, cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+        options |= {"cwd": repo or self.repo, "check": True, "capture_output": True, "text": True}
+        return subprocess.run(command, **options).stdout.strip()
 
     def write(self, name, text):
         (self.repo / name).write_text(text)
@@ -193,6 +195,141 @@ class PrepareTest(ScriptTest):
                 self.assertEqual(self.prepare("--push").returncode, 0)
                 self.assertEqual(self.outputs(), {"pr-number": "7", "open-threads": "0", "refresh": "false"})
                 self.assertFalse(self.workspace.exists())
+
+    def share(self, files, *tags):
+        """Commits files to the shared repository, and returns the SHA."""
+        shared = self.root / "windsorcli" / ".github.git"
+        if not shared.exists():
+            shared.mkdir(parents=True)
+            self.git("init", "--quiet", "--initial-branch=main", repo=shared)
+        for name, text in files.items():
+            (shared / name).parent.mkdir(parents=True, exist_ok=True)
+            (shared / name).write_text(text)
+        self.git("add", "--all", repo=shared)
+        self.git("commit", "--quiet", "--allow-empty", "--message", "shared", repo=shared)
+        for tag in tags:
+            self.git("tag", tag, repo=shared)
+        return self.git("rev-parse", "HEAD", repo=shared)
+
+    def use(self, *refs, name=".github/workflows/ci.yaml", form="uses: windsorcli/.github/.github/workflows/a.yaml@{}"):
+        """Commits a file that uses the shared repository at each ref to the PR."""
+        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        self.write(name, "".join(form.format(ref) + "\n" for ref in refs))
+        self.answer_pr(sha=self.commit("use"))
+
+    def shared(self):
+        folder = self.workspace / "shared"
+        return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
+
+    def assert_reviewed(self, done):
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("head-sha", self.outputs())
+        self.assertNotIn("::error::", done.stdout)
+
+    def test_writes_the_shared_files_at_a_sha(self):
+        sha = self.share({".github/workflows/a.yaml": "jobs: {}\n", "scripts/a.py": "pass\n"})
+        self.use(f"{sha} # v1.0.0")
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), [sha])
+        files = self.workspace / "shared" / sha
+        self.assertEqual((files / ".github" / "workflows" / "a.yaml").read_text(), "jobs: {}\n")
+        self.assertEqual((files / "scripts" / "a.py").read_text(), "pass\n")
+        self.assertNotIn("::warning::", done.stdout)
+        self.assertEqual(list(self.workspace.rglob(".git")), [])
+
+    def test_writes_the_shared_files_of_a_preset_tag(self):
+        self.share({"renovate/default.json": "{}\n"}, "v1.2.3")
+        self.share({"renovate/default.json": "later\n"})
+        self.use("v1.2.3", name="renovate.json", form='"github>windsorcli/.github//renovate/default#{}",')
+        self.assert_reviewed(self.prepare())
+        self.assertEqual((self.workspace / "shared" / "v1.2.3" / "renovate" / "default.json").read_text(), "{}\n")
+
+    def test_refuses_a_shared_ref_that_is_not_a_sha_or_a_tag(self):
+        sha = self.share({"a.txt": "a\n"}, "v1")
+        self.git("branch", "v1.0-fix", repo=self.root / "windsorcli" / ".github.git")
+        refs = ["main", "v1.0-fix", sha[:12], sha.upper(), "--upload-pack=x", "v1/../../../x", "../x", "v1:refs/heads/x"]
+        for ref in refs:
+            with self.subTest(ref):
+                shutil.rmtree(self.workspace, ignore_errors=True)
+                self.use(ref)
+                done = self.prepare()
+                self.assert_reviewed(done)
+                self.assertEqual(self.shared(), [])
+                self.assertIn("::warning::The review cannot see windsorcli/.github at", done.stdout)
+
+    def test_reads_no_other_repository(self):
+        sha = self.share({"a.txt": "a\n"}, "v1")
+        lines = [
+            f"uses: other/.github/.github/workflows/a.yaml@{sha}",
+            f"uses: windsorcli/.github-other/a.yaml@{sha}",
+            'extends: "github>other/.github#v1"',
+            'extends: "github>windsorcli/.github-other#v1"',
+        ]
+        self.use(*lines, form="{}")
+        self.write("notes.md", f"uses: windsorcli/.github/.github/workflows/a.yaml@{sha}\n")
+        self.answer_pr(sha=self.commit("notes"))
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), [])
+        self.assertNotIn("::warning::", done.stdout)
+
+    def test_limits_the_number_of_shared_refs_and_takes_the_added_ones_first(self):
+        tags = [f"v{n}" for n in range(1, 7)]
+        self.share({"a.txt": "a\n"}, *tags)
+        self.git("checkout", "--quiet", "main")
+        self.use(*tags[:5])
+        self.git("checkout", "--quiet", "-B", "change")
+        self.use(*tags)
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), ["v1", "v2", "v3", "v6"])
+        self.assertIn("at v4, v5: a review gets at most 4 refs", done.stdout)
+
+    def test_limits_the_size_of_the_shared_files(self):
+        self.share({"a.txt": "a\n"}, "v1")
+        self.share({"b.txt": "b" * 5_000_000}, "v2")
+        self.use("v2", "v1")
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), ["v1"])
+        self.assertIn("at v2: the files are over the size limit", done.stdout)
+
+    def test_reviews_without_shared_files_that_git_cannot_fetch(self):
+        self.use("a" * 40)
+        for name in ("no repository", "no commit"):
+            with self.subTest(name):
+                shutil.rmtree(self.workspace, ignore_errors=True)
+                done = self.prepare()
+                self.assert_reviewed(done)
+                self.assertEqual(self.shared(), [])
+                self.assertIn(f"at {'a' * 40}: Git could not write the files", done.stdout)
+            self.share({"a.txt": "a\n"})
+
+    def test_keeps_the_shared_files_in_their_folder(self):
+        self.share({"a.txt": "a\n"})
+        shared = self.root / "windsorcli" / ".github.git"
+        os.symlink("/etc/passwd", shared / "link")
+        self.share({}, "v1")
+        blob = self.git("rev-parse", "HEAD:a.txt", repo=shared)
+        inner = self.git("mktree", repo=shared, input=f"100644 blob {blob}\tescaped.txt\n")
+        tree = self.git("mktree", repo=shared, input=f"040000 tree {inner}\t..\n")
+        self.git("tag", "v2", self.git("commit-tree", tree, "-m", "escape", repo=shared), repo=shared)
+        self.use("v1", "v2")
+        done = self.prepare()
+        self.assert_reviewed(done)
+        self.assertEqual(self.shared(), ["v1"])
+        link = self.workspace / "shared" / "v1" / "link"
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(link.read_text(), "/etc/passwd")
+        self.assertIn("at v2: Git could not write the files", done.stdout)
+        self.assertEqual(list(self.root.rglob("escaped.txt")), [])
+
+    def test_a_push_gets_no_shared_files(self):
+        self.use(self.share({"a.txt": "a\n"}))
+        self.answers["POST threads None"] = thread_page([thread(1)])
+        self.assertEqual(self.prepare("--push").returncode, 0)
+        self.assertEqual(self.shared(), [])
 
 
 if __name__ == "__main__":

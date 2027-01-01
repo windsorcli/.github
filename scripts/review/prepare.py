@@ -5,11 +5,18 @@ The workspace gets these files. Nothing in it is run, and it has no .git.
 
   diff.patch    the diffstat and the patch against the merge base
   head/         the files at the PR head
+  shared/REF/   windsorcli/.github at each ref that the workflows, actions, and
+                Renovate config in head/ use, for a full review only
   rules/        CLAUDE.md and REVIEW.md of the base branch, when they exist
   threads.json  the bot threads that are open or have an answer
 
 A symlink in the PR becomes a file that holds the link target. The diff and the
 files use the Git attributes of the base branch.
+
+The PR chooses the refs in shared/, and GitHub can serve a commit of a fork under
+the name of the main repository. The script thus accepts only a full SHA or a
+version tag, and it limits the number of refs, the size, and the time. When it
+cannot write a ref, it prints a warning and the review runs without those files.
 
 Sets the outputs pr-number, head-sha, and open-threads. With --push, threads.json
 has only the open threads, and the output refresh is "true" when the PR body has
@@ -25,15 +32,29 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
 
-from github import GitHubError, bot_threads, fail, gh, open_threads, pr_number, pushes, set_output
+from github import GitHubError, annotate, bot_threads, fail, gh, open_threads, pr_number, pushes, set_output
 from summary import read
 
 RULES = ("CLAUDE.md", "REVIEW.md")
+
+SHARED = "windsorcli/.github"
+SHARED_USE = re.compile(
+    r"""windsorcli/\.github/[^\s"'@]+@([^\s"'#]+)|github>windsorcli/\.github(?:[/:][^\s"'#]*)?\#([^\s"']+)""",
+    re.IGNORECASE,
+)
+SHARED_REF = re.compile(r"[0-9a-f]{40}|v[0-9]{1,5}(\.[0-9]{1,5}){0,2}")
+SHARED_FILES = re.compile(
+    r"\.github/.*\.(ya?ml|json5?)|(.*/)?action\.ya?ml|renovate\.json5?|\.renovaterc(\.json5?)?", re.DOTALL
+)
+MAX_SHARED_REFS = 4
+MAX_SHARED_BYTES = 5_000_000
+SHARED_TIMEOUT = 60
 
 
 def check_push_time(pr, commented_at):
@@ -46,24 +67,30 @@ def check_push_time(pr, commented_at):
         fail(f"{head['sha']} was pushed after the /review comment. Comment /review again to review it.")
 
 
+def git_for(directory, work_tree):
+    """Returns a function that runs Git with a repository in `directory`. Git writes its files to `work_tree`."""
+    env = dict(
+        os.environ,
+        GIT_DIR=f"{directory}/git",
+        GIT_WORK_TREE=str(work_tree),
+        GIT_INDEX_FILE=f"{directory}/index",
+        GIT_LFS_SKIP_SMUDGE="1",
+        GIT_TERMINAL_PROMPT="0",
+    )
+
+    def git(*arguments, **options):
+        return subprocess.run(["git", *arguments], env=env, check=True, **options)
+
+    git("init", "--quiet")
+    return git
+
+
 def write_files(remote, base_ref, head_sha, workspace):
     """Fetches the PR into a temporary repository and writes the workspace files."""
     head = workspace / "head"
     head.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as directory:
-        env = dict(
-            os.environ,
-            GIT_DIR=f"{directory}/git",
-            GIT_WORK_TREE=str(head),
-            GIT_INDEX_FILE=f"{directory}/index",
-            GIT_LFS_SKIP_SMUDGE="1",
-            GIT_TERMINAL_PROMPT="0",
-        )
-
-        def git(*arguments, **options):
-            return subprocess.run(["git", *arguments], env=env, check=True, **options)
-
-        git("init", "--quiet")
+        git = git_for(directory, head)
         # A private repository needs the token to fetch. The helper reads it from
         # GH_TOKEN, and Git stores nothing.
         git(
@@ -90,6 +117,64 @@ def write_files(remote, base_ref, head_sha, workspace):
                 (workspace / "rules" / name).write_bytes(content[: int(header.split()[2])])
 
 
+def shared_refs(workspace):
+    """Returns the refs of the shared repository that head/ uses. The refs on added lines come first."""
+
+    def refs(text):
+        return dict.fromkeys(a or b for a, b in SHARED_USE.findall(text))
+
+    def read(path):
+        return path.read_bytes().decode(errors="replace")
+
+    head = workspace / "head"
+    files = sorted(path for path in head.rglob("*") if path.is_file())
+    used = refs("\n".join(read(path) for path in files if SHARED_FILES.fullmatch(path.relative_to(head).as_posix())))
+    added = refs("\n".join(line for line in read(workspace / "diff.patch").split("\n") if line.startswith("+")))
+    return sorted(used, key=lambda ref: ref not in added)
+
+
+def write_shared_ref(remote, ref, target, limit):
+    """Writes the files of the shared repository at one ref, and returns their size in bytes."""
+    target.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as directory:
+        git = git_for(directory, target)
+        source = f"refs/tags/{ref}" if ref.startswith("v") else ref
+        fetch = ("fetch", "--quiet", "--no-tags", "--depth=1", remote, f"+{source}:refs/review/shared")
+        git("-c", "credential.helper=", *fetch, timeout=SHARED_TIMEOUT)
+        listing = ("ls-tree", "-r", "-l", "-z", "refs/review/shared")
+        rows = git(*listing, capture_output=True, timeout=SHARED_TIMEOUT).stdout.split(b"\0")
+        size = sum(int(row.split()[3]) for row in rows if row.split()[1:2] == [b"blob"])
+        if size > limit:
+            raise ValueError("the files are over the size limit")
+        # Git refuses a path with `..` or `.git`, and writes a symlink as a plain file.
+        git("read-tree", "refs/review/shared")
+        git("-c", "core.symlinks=false", "checkout-index", "--all", timeout=SHARED_TIMEOUT)
+    return size
+
+
+def write_shared(remote, workspace):
+    """Writes the refs of the shared repository that head/ uses. A failure does not stop the review."""
+
+    def warn(refs, reason):
+        names = ", ".join(ref[:60] for ref in refs[:5])
+        annotate(f"The review cannot see {SHARED} at {names}: {reason}.", "warning")
+
+    refs, left = shared_refs(workspace), MAX_SHARED_BYTES
+    refused = [ref for ref in refs if not SHARED_REF.fullmatch(ref)]
+    accepted = [ref for ref in refs if SHARED_REF.fullmatch(ref)]
+    if refused:
+        warn(refused, "a ref must be a full SHA or a version tag")
+    if accepted[MAX_SHARED_REFS:]:
+        warn(accepted[MAX_SHARED_REFS:], f"a review gets at most {MAX_SHARED_REFS} refs")
+    for ref in accepted[:MAX_SHARED_REFS]:
+        target = workspace / "shared" / ref
+        try:
+            left -= write_shared_ref(remote, ref, target, left)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            shutil.rmtree(target, ignore_errors=True)
+            warn([ref], error if isinstance(error, ValueError) else "Git could not write the files")
+
+
 def prepare(workspace, push=False):
     repo, number = os.environ["GH_REPO"], pr_number()
     threads = bot_threads(repo, number)
@@ -114,8 +199,10 @@ def prepare(workspace, push=False):
             print("No bot thread is open, and the PR body has no summary to refresh.")
             return
 
-    remote = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}.git"
-    write_files(remote, pr["base"]["ref"], head_sha, workspace)
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    write_files(f"{server}/{repo}.git", pr["base"]["ref"], head_sha, workspace)
+    if not push:
+        write_shared(f"{server}/{SHARED}.git", workspace)
     relevant = still_open if push else [t for t in threads if not t["resolved"] or t["answered"]]
     (workspace / "threads.json").write_text(json.dumps(relevant, indent=2))
     set_output("head-sha", head_sha)
