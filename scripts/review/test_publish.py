@@ -143,6 +143,11 @@ class PublishTest(ScriptTest):
         self.assertIn("has 8 more findings that did not fit here", self.body())
         self.assertIn("x" * 9000, (self.root / "job-summary").read_text())
 
+    def test_a_long_description_gets_no_note_about_findings(self):
+        self.answers[f"GET {PR}"]["body"]["body"] = "x" * MAX_BODY
+        self.publish()
+        self.assertNotIn("did not fit here", self.body())
+
     def test_posts_the_comments_when_github_rejects_the_body(self):
         self.answers[f"PATCH {PR}"] = {"error": "HTTP 422"}
         done = self.publish(finding(in_diff=True), finding(line=40, summary="Elsewhere."))

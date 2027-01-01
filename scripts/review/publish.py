@@ -96,8 +96,8 @@ def new_body(body, block):
 
 
 def write_body(path, pr, result, elsewhere, existing, note):
-    """Writes the block into the PR body, and returns False when a part of it is not there."""
-    head_sha, run_url, accepted = os.environ["HEAD_SHA"], os.environ["RUN_URL"], True
+    """Writes the block into the PR body, and returns False when the body does not get it."""
+    head_sha, run_url = os.environ["HEAD_SHA"], os.environ["RUN_URL"]
     callout, summarized, shown = result["summary"], head_sha, read(pr["body"])
     if shown:
         try:
@@ -105,12 +105,12 @@ def write_body(path, pr, result, elsewhere, existing, note):
                 write_job_summary("Findings of a commit that is older than the last review", elsewhere + existing)
                 print("The PR body has the review of a newer commit, so it stays as it is.")
                 return True
-            replace = is_newer(head_sha, shown["summarized"], pr["head"])
+            if not is_newer(head_sha, shown["summarized"], pr["head"]):
+                callout, summarized = shown["callout"], shown["summarized"]
         except GitHubError as error:
-            annotate(f"The order of the commits is unknown, so the PR body keeps its old summary. {error}")
-            replace = accepted = False
-        if not replace:
-            callout, summarized = shown["callout"], shown["summarized"]
+            write_job_summary("Findings that are not in the PR body", elsewhere + existing)
+            annotate(f"The order of the commits is unknown, so the PR body stays as it is. {error}")
+            return False
 
     def body_with(findings):
         if result["complete"]:
@@ -122,18 +122,18 @@ def write_body(path, pr, result, elsewhere, existing, note):
     lists = list_items("Findings on lines outside the diff", elsewhere)
     lists += list_items("Faults that were there before this PR", existing)
     body = body_with((lists + note).strip())
-    if len(body) > MAX_BODY:
+    if len(body) > MAX_BODY and (elsewhere or existing):
         write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
         note += f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
         body = body_with(note.strip())
     try:
         gh(path, "PATCH", {"body": body})
-        print("Wrote the summary into the PR body.")
     except GitHubError as error:
         write_job_summary("Findings of the summary that GitHub did not accept", elsewhere + existing)
         annotate(f"GitHub rejected the PR body with the summary. {error}")
-        accepted = False
-    return accepted
+        return False
+    print("Wrote the summary into the PR body.")
+    return True
 
 
 def publish(result):

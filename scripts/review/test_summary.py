@@ -209,13 +209,13 @@ class LateReviewTest(SummaryTest):
     def test_a_late_review_replaces_the_summary_of_an_older_commit(self):
         self.assertIn(callout("review"), self.publish(MIDDLE))
 
-    def test_keeps_the_summary_when_the_order_is_unknown(self):
+    def test_keeps_the_body_when_the_order_is_unknown(self):
         self.answers[PUSHES] = {"error": "HTTP 502"}
-        body = self.publish(MIDDLE, finding(severity="pre_existing", summary="Late fault."), returncode=1)
-        self.assertIn(callout("old"), body)
-        self.assertIn("Late fault.", body)
-        self.assertIn(f"Summary of commit {OLD}.", body)
+        late = (finding(severity="pre_existing", summary="Late fault."), finding(in_diff=True))
+        self.assertIsNone(self.publish(MIDDLE, *late, returncode=1))
+        self.assertIn("Late fault.", (self.root / "job-summary").read_text())
         self.assertIn("HTTP 502", self.done.stdout)
+        self.assertEqual(len([path for _, path, _ in self.log("gh") if path == f"{PR}/reviews"]), 1)
 
     def test_a_rerun_of_an_older_review_keeps_the_newer_review(self):
         self.publish(NEW, finding(severity="pre_existing", summary="New fault."))
