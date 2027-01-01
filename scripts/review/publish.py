@@ -3,10 +3,11 @@
 
 The summary goes into the PR body, between two markers, and replaces the summary
 of the last review. A summary of a newer commit stays, and the findings of this
-review go under it. Important findings and at most three nits become review
-comments. The summary lists the pre-existing faults, and the findings on a line
-that the diff does not show, because GitHub rejects a comment there. When the
-model job could not check for repeats, only the job summary has the findings.
+review go under it. The body does not change when it has the review of a newer
+commit. Important findings and at most three nits become review comments. The
+summary lists the pre-existing faults, and the findings on a line that the diff
+does not show, because GitHub rejects a comment there. When the model job could
+not check for repeats, only the job summary has the findings.
 
 Fails when the review did not complete, or when GitHub rejects the PR body or the
 comments. The job summary then has what GitHub rejected.
@@ -24,7 +25,8 @@ from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_num
 from summary import NEWER, find, is_newer, read, render, wrap
 
 MAX_NITS = 3
-MAX_BODY = 65536
+# GitHub accepts 65536 characters. The rest is for a longer summary after a push.
+MAX_BODY = 60000
 
 
 def load(path):
@@ -93,27 +95,19 @@ def new_body(body, block):
     return f"{rest}\n\n{block}" if rest else block
 
 
-def publish(result):
-    repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
-    run_url, accepted, note = os.environ["RUN_URL"], True, ""
-    if result["hold"] and result["findings"]:
-        write_job_summary("Findings that can repeat an earlier comment", result["findings"])
-        note = f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
-        result["findings"] = []
-    comments, elsewhere, existing = select(result["findings"])
-
-    # A failed read stops the job before the PATCH, so it cannot replace the author's text.
-    try:
-        pr = gh(f"repos/{repo}/pulls/{number}")
-    except GitHubError:
-        write_job_summary("Findings that are not posted", result["findings"])
-        raise
+def write_body(path, pr, result, elsewhere, existing, note):
+    """Writes the block into the PR body, and returns False when a part of it is not there."""
+    head_sha, run_url, accepted = os.environ["HEAD_SHA"], os.environ["RUN_URL"], True
     callout, summarized, shown = result["summary"], head_sha, read(pr["body"])
-    if result["complete"] and shown:
+    if shown:
         try:
+            if not is_newer(head_sha, shown["reviewed"], pr["head"]):
+                write_job_summary("Findings of a commit that is older than the last review", elsewhere + existing)
+                print("The PR body has the review of a newer commit, so it stays as it is.")
+                return True
             replace = is_newer(head_sha, shown["summarized"], pr["head"])
         except GitHubError as error:
-            annotate(f"The PR body keeps the summary of {shown['summarized']}, because the order of the commits is unknown. {error}")
+            annotate(f"The order of the commits is unknown, so the PR body keeps its old summary. {error}")
             replace = accepted = False
         if not replace:
             callout, summarized = shown["callout"], shown["summarized"]
@@ -133,12 +127,31 @@ def publish(result):
         note += f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
         body = body_with(note.strip())
     try:
-        gh(f"repos/{repo}/pulls/{number}", "PATCH", {"body": body})
+        gh(path, "PATCH", {"body": body})
         print("Wrote the summary into the PR body.")
     except GitHubError as error:
         write_job_summary("Findings of the summary that GitHub did not accept", elsewhere + existing)
         annotate(f"GitHub rejected the PR body with the summary. {error}")
         accepted = False
+    return accepted
+
+
+def publish(result):
+    repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
+    run_url, note = os.environ["RUN_URL"], ""
+    if result["hold"] and result["findings"]:
+        write_job_summary("Findings that can repeat an earlier comment", result["findings"])
+        note = f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
+        result["findings"] = []
+    comments, elsewhere, existing = select(result["findings"])
+
+    # A failed read stops the job before the PATCH, so it cannot replace the author's text.
+    try:
+        pr = gh(f"repos/{repo}/pulls/{number}")
+    except GitHubError:
+        write_job_summary("Findings that are not posted", result["findings"])
+        raise
+    accepted = write_body(f"repos/{repo}/pulls/{number}", pr, result, elsewhere, existing, note)
     try:
         post_comments(repo, number, head_sha, comments)
     except GitHubError as error:

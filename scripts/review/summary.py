@@ -26,7 +26,7 @@ END = "<!-- /claude-code-review:summary -->"
 NEWER = "The PR has newer commits. Comment `/review` to review them."
 
 SHA = "[0-9a-f]{40,64}"
-BLOCK = re.compile(rf"^{START}(?:(?!{START}).)*?^{END}", re.DOTALL | re.MULTILINE)
+BLOCK = re.compile(rf"{START}[ \t]*\r?\n(?:(?!{START}).)*?{END}", re.DOTALL)
 REVIEWED = re.compile(
     rf"{START}\n\n(?P<callout>> \[!NOTE\]\n(?:>[^\n]*\n)+)\n"
     rf"(?:From the review of commit {SHA}:\n\n)?(?P<findings>.*?)\n*"

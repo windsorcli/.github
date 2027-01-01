@@ -2,7 +2,8 @@
 """Replaces the summary in the PR body after a push. No model runs in this job.
 
 It changes only the block of a completed review, and keeps the findings of that
-review in it. It writes nothing when the body has the summary of a newer commit.
+review in it. It writes nothing when the body has a summary of the same commit or
+of a newer one.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA.
 """
@@ -23,8 +24,8 @@ def refresh(callout):
     if not shown:
         print("The PR body has no summary of a completed review, so it stays as it is.")
         return
-    if not is_newer(commit, shown["summarized"], pr["head"]):
-        print("The PR body has the summary of a newer commit, so it stays as it is.")
+    if commit == shown["summarized"] or not is_newer(commit, shown["summarized"], pr["head"]):
+        print("The PR body has a summary of this commit or of a newer commit, so it stays as it is.")
         return
     block = render(callout, shown["findings"], shown["reviewed"], commit, pr["head"]["sha"])
     old = find(pr["body"])

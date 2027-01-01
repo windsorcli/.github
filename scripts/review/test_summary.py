@@ -100,9 +100,11 @@ class RefreshTest(SummaryTest):
         self.assertEqual(body.count(NEWER), 1)
 
     def test_a_push_back_to_the_reviewed_commit(self):
+        after_push = self.refresh()
         self.pushed(OLD, NEW, OLD)
-        self.answer_body(block())
-        body = self.refresh(OLD)
+        self.answer_body(after_push)
+        body = self.refresh(OLD, "last")
+        self.assertIn(callout("last"), body)
         self.assertNotIn(NEWER, body)
         self.assertNotIn("Summary of commit", body)
         self.assertNotIn("From the review", body)
@@ -122,6 +124,7 @@ class RefreshTest(SummaryTest):
 
     def test_keeps_the_text_of_the_author(self):
         quoted = {
+            "a marker joined to the text": ("Fixes #1", "B"),
             "inline": (f"The markers are `{START}` and `{END}`.\n\n", f"\n\nSee `{START}` and `{END}`."),
             "a start on its own line": (f"```\n{START}\n```\n\n", "\n\nB"),
             "an end on its own line": (f"```\n{END}\n```\n\n", f"\n\n{END}\n\nB"),
@@ -141,6 +144,10 @@ class RefreshTest(SummaryTest):
         body = self.refresh(name=END)
         self.assertEqual((body.count(START), body.count(END)), (1, 1))
 
+    def test_does_not_replace_a_summary_of_the_same_commit(self):
+        self.publish(NEW)
+        self.assertIsNone(self.refresh())
+
     def test_an_older_refresh_keeps_the_newer_summary(self):
         self.refresh()
         self.assertIsNone(self.refresh(MIDDLE))
@@ -150,6 +157,7 @@ class RefreshTest(SummaryTest):
         self.pushed(NEW, OLD, MIDDLE)
         self.answer_body(block(MIDDLE))
         self.assertIn("The old summary.", self.refresh(OLD, "old"))
+        self.assertIn(f"Reviewed commit {MIDDLE}.\n\nSummary of commit {OLD}.", self.patches()[-1])
         self.assertIsNone(self.refresh(MIDDLE))
 
     def test_keeps_the_old_summary_when_github_fails(self):
@@ -208,6 +216,14 @@ class LateReviewTest(SummaryTest):
         self.assertIn("Late fault.", body)
         self.assertIn(f"Summary of commit {OLD}.", body)
         self.assertIn("HTTP 502", self.done.stdout)
+
+    def test_a_rerun_of_an_older_review_keeps_the_newer_review(self):
+        self.publish(NEW, finding(severity="pre_existing", summary="New fault."))
+        late = (finding(severity="pre_existing", summary="Late fault."), finding(in_diff=True))
+        self.assertIsNone(self.publish(MIDDLE, *late))
+        self.assertIn("Late fault.", (self.root / "job-summary").read_text())
+        self.assertEqual(len([path for _, path, _ in self.log("gh") if path == f"{PR}/reviews"]), 1)
+        self.assertIsNone(self.publish(MIDDLE, complete=False, reason="It failed.", summary="", returncode=1))
 
     def test_a_failed_review_shows_the_warning(self):
         self.refresh()

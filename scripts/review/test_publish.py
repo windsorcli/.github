@@ -138,6 +138,7 @@ class PublishTest(ScriptTest):
     def test_moves_long_lists_to_the_job_summary(self):
         self.publish(*[finding(severity="pre_existing", summary="x" * 9000) for _ in range(8)])
         self.assertLess(len(self.body()), MAX_BODY)
+        self.assertLess(MAX_BODY, 65536 - 5000)
         self.assertIn(CALLOUT, self.body())
         self.assertIn("has 8 more findings that did not fit here", self.body())
         self.assertIn("x" * 9000, (self.root / "job-summary").read_text())

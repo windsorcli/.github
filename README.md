@@ -94,7 +94,7 @@ jobs:
 | `pr-number` | | The PR for a `workflow_dispatch` run. |
 | `allow-forks` | `false` | Accept a PR from a fork for `/review` and `workflow_dispatch`. |
 
-A push does not start a new review. The PR body names the commit of the last review and the commit of the summary, and the findings that it lists are those of the last review. Comment `/review` after a push to review the new commits. "Review did not complete" stays in the PR body until a full review completes.
+A push does not start a new review. The PR body names the commit of the last review and the commit of the summary, and the findings that it lists are those of the last review. Comment `/review` after a push to review the new commits. A push during the first review gets no new summary, because the PR body has none to replace. The next push or `/review` writes it. "Review did not complete" stays in the PR body until a full review completes.
 
 The workflow sets its own concurrency group, so the caller MUST NOT set one. A newer review of a PR cancels the older one.
 
