@@ -102,7 +102,15 @@ The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A
 
 ### New CLI version
 
-Renovate opens the PR for a new version of the Claude Code CLI and does not merge it. Before you merge it, run `/code-review` with the new version on `cli` PR 3862 and on `core` PRs 3648, 3772, 3833, and 3896. The new version MUST find at least as many of their known faults as the old one.
+Renovate opens the PR for a new version of the Claude Code CLI and does not merge it. Before you merge it, review these five PRs with the new version and the model of the workflow. The new version MUST find at least as many of the faults as the old one.
+
+| PR | Fault |
+|---|---|
+| `cli` 3862 | A backend move copies the state without a read of the destination, so it can overwrite newer state. |
+| `core` 3648 | The Talos `HostnameConfig` patch does not remove `auto`. |
+| `core` 3772 | Metal workers get the disk list of the VM workers. |
+| `core` 3833 | The `import` container moved, but the `oauth2-proxy` patch still changes its old place. |
+| `core` 3896 | A boot-key Job that runs again can reset an installed Windows guest. |
 
 ## Image vulnerability scan
 
