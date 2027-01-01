@@ -1,0 +1,150 @@
+"""Checks the start conditions and the trust boundary in claude-review.yaml."""
+
+import copy
+import json
+import re
+import unittest
+from pathlib import Path
+
+WORKFLOW = (Path(__file__).parents[2] / ".github" / "workflows" / "claude-review.yaml").read_text()
+JOBS = dict(re.findall(r"^  ([a-z-]+):\n((?:(?:    .*)?\n)+)", WORKFLOW[WORKFLOW.index("\njobs:\n") :], re.MULTILINE))
+
+PR_EVENT = {
+    "event_name": "pull_request",
+    "repository": "o/r",
+    "event": {
+        "action": "opened",
+        "pull_request": {
+            "draft": False,
+            "head": {"repo": {"full_name": "o/r"}},
+            "user": {"type": "User"},
+            "labels": [{"name": "feature"}],
+        },
+    },
+}
+COMMENT_EVENT = {
+    "event_name": "issue_comment",
+    "repository": "o/r",
+    "event": {
+        "action": "created",
+        "issue": {"pull_request": {}},
+        "comment": {"body": "/review", "author_association": "MEMBER"},
+    },
+}
+
+
+def changed(event, path, value):
+    event = copy.deepcopy(event)
+    *parents, last = path.split(".")
+    item = event["event"]
+    for parent in parents:
+        item = item[parent]
+    item[last] = value
+    return event
+
+
+def evaluate(expression, github):
+    """Evaluates an expression, for the few operators that the workflow uses."""
+
+    def look_up(match):
+        values = [github if match[1] == "github" else github.get("inputs", {})]
+        for name in match[2].split("."):
+            if name == "*":
+                values = values[0] or []
+            else:
+                values = [value.get(name) if isinstance(value, dict) else None for value in values]
+        return repr(values if "*" in match[2] else values[0] if values[0] != {} else True)
+
+    code = re.sub(r"!(?!=)", " not ", expression.replace("&&", " and ").replace("||", " or "))
+    code = re.sub(r"\b(github|inputs)\.([a-z_.*-]+)", look_up, code)
+    functions = {
+        "contains": lambda items, item: item in items,
+        "startsWith": lambda text, start: (text or "").startswith(start),
+        "fromJSON": lambda text: json.loads(text, strict=False),
+        "format": lambda text, value: text.replace("{0}", value or ""),
+    }
+    return eval(" ".join(code.split()), {"__builtins__": {}}, functions)
+
+
+def starts(job, github):
+    return bool(evaluate(re.search(r"^    if: >-\n((?:      .*\n)+)", JOBS[job], re.MULTILINE)[1], github))
+
+
+def group(github):
+    text = re.search(r"^  group: >-\n((?:    .*\n)+)", WORKFLOW, re.MULTILINE)[1]
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda match: str(evaluate(match[1], github)), text, flags=re.DOTALL).strip()
+
+
+class StartTest(unittest.TestCase):
+    def assert_starts(self, event, *jobs):
+        self.assertEqual([job for job in ("review", "check-threads") if starts(job, event)], list(jobs))
+
+    def test_opened_and_ready(self):
+        self.assert_starts(PR_EVENT, "review")
+        self.assert_starts(changed(PR_EVENT, "action", "ready_for_review"), "review")
+
+    def test_a_push_checks_only_the_threads(self):
+        self.assert_starts(changed(PR_EVENT, "action", "synchronize"), "check-threads")
+
+    def test_skips(self):
+        changes = {
+            "pull_request.draft": True,
+            "pull_request.head.repo": {"full_name": "stranger/r"},
+            "pull_request.user.type": "Bot",
+            "pull_request.labels": [{"name": "feature"}, {"name": "dependencies"}],
+        }
+        for path, value in (*changes.items(), ("pull_request.head.repo", None)):
+            for action in ("opened", "synchronize"):
+                with self.subTest(path=path, action=action):
+                    self.assert_starts(changed(changed(PR_EVENT, "action", action), path, value))
+
+    def test_a_review_comment(self):
+        self.assert_starts(COMMENT_EVENT, "review")
+        for body in ("/review again", "/review\r\nplease", "/review\nplease"):
+            self.assert_starts(changed(COMMENT_EVENT, "comment.body", body), "review")
+        for body in ("/reviewers", "/reviewed, thanks", "Please run /review", ""):
+            self.assert_starts(changed(COMMENT_EVENT, "comment.body", body))
+        for association in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR"):
+            self.assert_starts(changed(COMMENT_EVENT, "comment.author_association", association))
+        self.assert_starts(changed(COMMENT_EVENT, "issue.pull_request", None))
+
+    def test_a_dispatch(self):
+        self.assert_starts({"event_name": "workflow_dispatch", "repository": "o/r", "event": {}}, "review")
+
+
+class ConcurrencyTest(unittest.TestCase):
+    def test_all_reviews_of_a_pr_share_a_group(self):
+        opened = changed(PR_EVENT, "pull_request.number", 7)
+        comment = changed(COMMENT_EVENT, "issue.number", 7)
+        dispatch = {"event_name": "workflow_dispatch", "event": {}, "inputs": {"pr-number": "7"}, "run_id": 1}
+        self.assertEqual({group(event) for event in (opened, comment, dispatch)}, {"claude-review-7-review"})
+        self.assertEqual(group(changed(opened, "action", "synchronize")), "claude-review-7-threads")
+
+    def test_another_comment_has_its_own_group(self):
+        comment = changed(COMMENT_EVENT, "issue.number", 7) | {"run_id": 99}
+        for path, value in (("comment.body", "Thanks!"), ("comment.body", "/reviewed"), ("comment.author_association", "NONE")):
+            with self.subTest(path):
+                self.assertEqual(group(changed(comment, path, value)), "claude-review-99-review")
+
+
+class TrustTest(unittest.TestCase):
+    def test_no_job_has_both_the_key_and_a_write_token(self):
+        self.assertEqual(set(JOBS), {"review", "publish", "check-threads", "resolve-threads"})
+        for name, text in JOBS.items():
+            with self.subTest(name):
+                self.assertNotEqual("secrets." in text, ": write" in text)
+                self.assertEqual("secrets." in text, "model.py" in text)
+
+    def test_each_checkout_is_the_commit_of_the_workflow(self):
+        for name, text in JOBS.items():
+            with self.subTest(name):
+                self.assertEqual(text.count("actions/checkout@"), 1)
+                self.assertIn("repository: ${{ job.workflow_repository }}\n          ref: ${{ job.workflow_sha }}", text)
+
+    def test_no_script_has_an_expression_in_it(self):
+        for line in re.findall(r"^ +run: .*$", WORKFLOW, re.MULTILINE):
+            self.assertNotIn("${{", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

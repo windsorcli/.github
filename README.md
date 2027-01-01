@@ -14,6 +14,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `patch-line-failure-notice.yaml` | `workflow_run` completed | `{}` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
+| `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write` | | `ANTHROPIC_API_KEY` |
 | `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 
 The other files in `.github/workflows` are the CI of this repository.
@@ -68,6 +69,48 @@ A cherry-pick conflict opens a draft backport PR with auto-merge off. A comment 
 The commits that `backport.yaml` pushes with git are unsigned, so `backport.yaml` creates each one again through the API. GitHub signs those commits for an app token and for `github.token`. It does not sign them for a user token in `BACKPORT_TOKEN`, so that run fails and leaves the PR unsigned.
 
 GitHub rejects a push that changes `.github/workflows` when the token cannot write workflows. The app token that `backport.yaml` makes cannot, so a maintainer opens that backport PR by hand.
+
+## Claude review
+
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR.
+
+Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
+
+```yaml
+jobs:
+  review:
+    uses: windsorcli/.github/.github/workflows/claude-review.yaml@<full commit SHA> # v2.x.0
+```
+
+| Event | Result |
+|---|---|
+| PR opened or marked ready | A full review. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
+| Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. |
+| Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
+| `workflow_dispatch` with a PR number | A full review. |
+
+| Input | Default | Use |
+|---|---|---|
+| `pr-number` | | The PR for a `workflow_dispatch` run. |
+| `allow-forks` | `false` | Accept a PR from a fork for `/review` and `workflow_dispatch`. |
+
+The workflow sets its own concurrency group, so the caller MUST NOT set one. A newer review of a PR cancels the older one.
+
+`ANTHROPIC_API_KEY` is optional because a PR from a fork gets no secrets. A review that starts without the key fails with a message that names the secret.
+
+The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
+
+### New CLI version
+
+Renovate opens the PR for a new version of the Claude Code CLI and does not merge it. Before you merge it, review these five PRs with the new version and the model of the workflow. The new version MUST find at least as many of the faults as the old one.
+
+| PR | Fault |
+|---|---|
+| `cli` 3862 | A backend move copies the state without a read of the destination, so it can overwrite newer state. |
+| `core` 3648 | The Talos `HostnameConfig` patch does not remove `auto`. |
+| `core` 3772 | Metal workers get the disk list of the VM workers. |
+| `core` 3833 | The `import` container moved, but the `oauth2-proxy` patch still changes its old place. |
+| `core` 3896 | A boot-key Job that runs again can reset an installed Windows guest. |
 
 ## Image vulnerability scan
 

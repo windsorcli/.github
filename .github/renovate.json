@@ -6,12 +6,19 @@
   ],
   "customManagers": [
     {
-      "description": "Moves the pinned scan tools with their digests",
+      "description": "Moves the pinned scan tools and the Claude Code CLI with their digests",
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/image-vulnerability-scan\\.yaml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/(claude-review|image-vulnerability-scan)\\.yaml$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+_VERSION: (?<currentValue>\\S+)\\n\\s*\\w+_SHA256: (?<currentDigest>[a-f0-9]{64})"
       ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "A person runs the short test of the review before a new CLI version merges",
+      "matchPackageNames": ["anthropics/claude-code"],
+      "automerge": false
     }
   ]
 }

@@ -40,6 +40,10 @@ jobs:
 
       - run: python3 -m unittest discover -s scripts/image-scan
 
+      - run: python3 -m unittest discover -s scripts/review
+
+      - run: shellcheck scripts/review/*.sh
+
   renovate:
     name: Validate Renovate config
     if: ${{ !github.event.pull_request.draft }}
