@@ -1,0 +1,77 @@
+"""Reads the findings of /code-review, and checks where GitHub accepts a comment."""
+
+import json
+import re
+
+SEVERITIES = ("important", "nit", "pre_existing")
+
+
+def json_block(reply):
+    """Returns the value of the last ```json block of a reply, or raises ValueError."""
+    blocks = re.findall(r"^```json[ \t]*\n(.*?)\n```[ \t]*$", reply, re.DOTALL | re.MULTILINE)
+    if not blocks:
+        raise ValueError("no JSON block")
+    return json.loads(blocks[-1])
+
+
+def checked(findings):
+    """Returns the findings with only the known fields, or raises ValueError."""
+    if not isinstance(findings, list):
+        raise ValueError("not a list")
+    result = []
+    for item in findings:
+        if not isinstance(item, dict):
+            raise ValueError("a finding is not an object")
+        line = item.get("line")
+        finding = {
+            "file": item.get("file"),
+            "line": line if type(line) is int and line > 0 else None,
+            "severity": item.get("severity"),
+            "summary": item.get("summary"),
+            "failure_scenario": item.get("failure_scenario") or "",
+            "in_diff": item.get("in_diff") is True,
+        }
+        for field in ("file", "summary"):
+            if not isinstance(finding[field], str) or not finding[field].strip():
+                raise ValueError(f"a finding has no {field}")
+        if not isinstance(finding["failure_scenario"], str):
+            raise ValueError("failure_scenario is not text")
+        if finding["severity"] not in SEVERITIES:
+            raise ValueError("a finding has an unknown severity")
+        result.append(finding)
+    return result
+
+
+def repo_path(path, workspace):
+    """Changes a path that the model reports to the path in the repository."""
+    root = f"{workspace}/"
+    if path.startswith(root):
+        path = path[len(root) :]
+    if path.startswith("head/") and not (workspace / "head" / path).exists():
+        path = path[len("head/") :]
+    return path
+
+
+def diff_lines(patch):
+    """Returns the lines of each file, at the PR head, that the hunks of a patch show.
+
+    It counts the lines of each hunk, so a changed line that looks like a file
+    header does not start a file.
+    """
+    files, path, old, new, line = {}, None, 0, 0, 0
+    for text in patch.split("\n"):
+        if old > 0 or new > 0:
+            if text.startswith("\\"):
+                continue
+            if not text.startswith("-"):
+                files.setdefault(path, set()).add(line)
+                line, new = line + 1, new - 1
+            if not text.startswith("+"):
+                old -= 1
+        elif text.startswith("+++ "):
+            path = text[6:].rstrip("\t") if text.startswith("+++ b/") else None
+        elif match := re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", text):
+            old = int(match[1] or 1)
+            line, new = int(match[2]), int(match[3] or 1)
+    files.pop(None, None)
+    return files

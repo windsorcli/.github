@@ -1,0 +1,207 @@
+import json
+import unittest
+
+from fakes import CALLOUT, ScriptTest, block, finding, reply
+
+PATCH = """ main.txt | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/main.txt b/main.txt
+index 1..2 100644
+--- a/main.txt
++++ b/main.txt
+@@ -1 +1,2 @@
+ one
++two
+"""
+TOKEN = "ghs_" + "a1B2" * 9
+
+
+class ModelTest(ScriptTest):
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.root / "review"
+        (self.workspace / "head").mkdir(parents=True)
+        (self.workspace / "rules").mkdir()
+        (self.workspace / "head" / "main.txt").write_text("one\ntwo\n")
+        (self.workspace / "diff.patch").write_text(PATCH)
+        self.write_threads([])
+        self.replies = {"/code-review": reply(block([finding()])), "Write the summary": reply(CALLOUT)}
+        self.env |= {
+            "ANTHROPIC_API_KEY": "key-for-the-test",
+            "REVIEW_MODEL": "big",
+            "CHECK_MODEL": "small",
+            "EFFORT": "medium",
+            "MAX_TURNS": "80",
+            "REVIEW_BUDGET_USD": "3",
+            "CHECK_BUDGET_USD": "1",
+        }
+
+    def write_threads(self, threads):
+        (self.workspace / "threads.json").write_text(json.dumps(threads))
+
+    def run_model(self, mode="review"):
+        done = self.run_script("model.py", mode, self.workspace, self.root / "result.json")
+        return done, json.loads((self.root / "result.json").read_text())
+
+    def assert_incomplete(self, reason):
+        done, result = self.run_model()
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertFalse(result["complete"])
+        self.assertIn(reason, result["reason"])
+        self.assertIn(f"::error::{result['reason'][:20]}", done.stdout)
+        self.assertEqual(self.outputs()["written"], "true")
+        return done, result
+
+    def test_reviews_and_summarizes(self):
+        done, result = self.run_model()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(result["findings"], [finding(in_diff=True)])
+        self.assertEqual(result["summary"], CALLOUT)
+        self.assertTrue(result["complete"])
+
+    def test_gives_the_model_only_read_tools(self):
+        self.run_model()
+        calls = self.log("claude")
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            options = call["arguments"]
+            self.assertEqual(options[options.index("--tools") + 1], "Read,Grep,Glob")
+            self.assertEqual(options[options.index("--permission-mode") + 1], "dontAsk")
+            self.assertEqual(options[options.index("--setting-sources") + 1], "")
+            self.assertIn("--restricted", options)
+            self.assertIn("--strict-mcp-config", options)
+            self.assertNotIn("--json-schema", options)
+            self.assertEqual(call["cwd"], str(self.workspace))
+        self.assertEqual([call["arguments"][call["arguments"].index("--model") + 1] for call in calls], ["big", "small"])
+
+    def test_names_the_rules_that_exist(self):
+        (self.workspace / "rules" / "REVIEW.md").write_text("rules")
+        self.run_model()
+        prompt = self.log("claude")[0]["arguments"][1]
+        self.assertTrue(prompt.startswith("/code-review medium --include-nits --include-pre-existing diff.patch\n"))
+        self.assertIn("`rules/REVIEW.md`", prompt)
+        self.assertNotIn("CLAUDE.md", prompt)
+
+    def test_fails_without_the_key(self):
+        del self.env["ANTHROPIC_API_KEY"]
+        self.assert_incomplete("The secret ANTHROPIC_API_KEY is empty.")
+        self.assertEqual(self.log("claude"), [])
+
+    def test_a_reply_without_a_json_block_is_not_complete(self):
+        self.replies["/code-review"] = reply("I found no faults.")
+        _, result = self.assert_incomplete("no valid JSON block")
+        self.assertEqual(len(self.log("claude")), 1)
+        self.assertEqual(result["findings"], [])
+
+    def test_a_malformed_finding_is_not_complete(self):
+        for bad in ({"findings": []}, [1], [finding(severity="huge")], [finding(summary="")], [finding(file=None)]):
+            with self.subTest(bad=bad):
+                self.replies["/code-review"] = reply(block(bad))
+                self.assert_incomplete("no valid JSON block")
+
+    def test_broken_json_is_not_complete(self):
+        self.replies["/code-review"] = reply('```json\n[{"file": \n```')
+        self.assert_incomplete("no valid JSON block")
+
+    def test_an_empty_list_is_a_clean_review(self):
+        self.replies["/code-review"] = reply(block([]))
+        done, result = self.run_model()
+        self.assertEqual((done.returncode, result["findings"]), (0, []))
+
+    def test_a_limit_is_not_complete(self):
+        self.replies["/code-review"] = reply(None, subtype="error_max_turns", is_error=True)
+        self.assert_incomplete("error_max_turns")
+
+    def test_names_an_api_error(self):
+        answer = reply("Credit balance is too low", is_error=True, terminal_reason="api_error")
+        self.replies["/code-review"] = answer
+        self.assert_incomplete("Credit balance is too low")
+
+    def test_a_crash_is_not_complete(self):
+        self.replies["/code-review"] = "no JSON"
+        self.assert_incomplete("no result")
+
+    def test_keeps_the_findings_when_the_summary_fails(self):
+        for text in ("No callout.", "> [!NOTE]\n>\n> A summary with no risk level."):
+            with self.subTest(text=text):
+                self.replies["Write the summary"] = reply(text)
+                _, result = self.assert_incomplete("The summary call gave no")
+                self.assertEqual(len(result["findings"]), 1)
+
+    def test_keeps_only_the_callout_of_the_summary(self):
+        self.replies["Write the summary"] = reply(f"Here it is:\n\n{CALLOUT}\n\nAnything else?")
+        self.assertEqual(self.run_model()[1]["summary"], CALLOUT)
+
+    def test_discards_output_with_a_credential(self):
+        escaped = TOKEN.replace("g", "\\u0067", 1)
+        raw = block([finding(summary="SECRET")])
+        cases = {
+            "token": raw.replace("SECRET", TOKEN),
+            "escaped token": raw.replace("SECRET", escaped),
+            "the key itself": raw.replace("SECRET", "key-for-the-test"),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.replies["/code-review"] = reply(text)
+                done, result = self.assert_incomplete("credential pattern")
+                self.assertEqual((result["findings"], result["summary"]), ([], ""))
+                for secret in (TOKEN, "key-for-the-test"):
+                    self.assertNotIn(secret, done.stdout + done.stderr + json.dumps(result))
+
+    def test_discards_a_summary_with_a_credential(self):
+        self.replies["Write the summary"] = reply(f"{CALLOUT} {TOKEN}")
+        _, result = self.assert_incomplete("credential pattern")
+        self.assertEqual(result["findings"], [])
+
+    def test_prints_no_model_text(self):
+        self.replies["/code-review"] = reply("::set-output name=x::y and some model text")
+        done, _ = self.run_model()
+        self.assertNotIn("model text", done.stdout + done.stderr)
+
+    def test_changes_paths_and_marks_lines_outside_the_diff(self):
+        found = [
+            finding(file="head/main.txt"),
+            finding(file=f"{self.workspace}/head/main.txt"),
+            finding(line=40),
+            finding(line=None),
+            finding(file="other.txt", line=1),
+        ]
+        self.replies["/code-review"] = reply(block(found))
+        findings = self.run_model()[1]["findings"]
+        self.assertEqual([f["file"] for f in findings], ["main.txt"] * 4 + ["other.txt"])
+        self.assertEqual([f["in_diff"] for f in findings], [True, True, False, False, False])
+
+    def test_drops_a_finding_that_repeats_a_thread(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])
+        self.replies["/code-review"] = reply(block([finding(), finding(summary="Another fault.")]))
+        self.replies["Find the new"] = reply(block([1]))
+        done, result = self.run_model()
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual([f["summary"] for f in result["findings"]], ["Another fault."])
+        self.assertNotIn("PRRT_1", (self.workspace / "earlier.json").read_text())
+
+    def test_does_not_post_when_the_check_for_repeats_fails(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])
+        for text in ("None.", block([2]), block([True]), block({"1": 1})):
+            with self.subTest(text=text):
+                self.replies["Find the new"] = reply(text)
+                _, result = self.assert_incomplete("The repeats call gave")
+                self.assertEqual(result["findings"], [])
+
+    def test_names_the_repaired_threads(self):
+        threads = [{"id": f"PRRT_{n}", "path": "main.txt", "line": n, "body": "Fault."} for n in (1, 2)]
+        self.write_threads(threads)
+        self.replies["Find the review comments"] = reply(block([2]))
+        done, ids = self.run_model("threads")
+        self.assertEqual((done.returncode, ids), (0, ["PRRT_2"]))
+
+    def test_a_failed_thread_check_resolves_nothing(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Fault."}])
+        self.replies["Find the review comments"] = reply("All are repaired.")
+        done, ids = self.run_model("threads")
+        self.assertEqual((done.returncode, ids), (1, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

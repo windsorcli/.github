@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Runs Claude on a workspace that prepare.py wrote, and writes one JSON result.
+
+  review   {"complete", "reason", "summary", "findings"} for publish.py
+  threads  the IDs of the threads whose fault is gone, for resolve.py
+
+Claude can only read files in the workspace. It has no shell, and it loads no
+settings, plugins, CLAUDE.md, or MCP servers. This script discards the result
+when it has a credential in it. It prints no text of the model.
+
+Env: ANTHROPIC_API_KEY, REVIEW_MODEL, CHECK_MODEL, EFFORT, MAX_TURNS,
+REVIEW_BUDGET_USD, CHECK_BUDGET_USD.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from findings import checked, diff_lines, json_block, repo_path
+from github import annotate, set_output
+
+PROMPTS = Path(__file__).parent / "prompts"
+CREDENTIAL = re.compile(
+    r"sk-ant-[A-Za-z0-9_-]{10,}|gh[pour]_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9._-]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+)
+NO_KEY = (
+    "The secret ANTHROPIC_API_KEY is empty. Add this repository to the access list of the "
+    "organization secret, and pass the secret by name in the caller."
+)
+
+
+class Incomplete(Exception):
+    """The run has no usable result. The message has no text of the model."""
+
+
+def has_credential(text):
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    return bool(CREDENTIAL.search(text)) or bool(key and key in text)
+
+
+def strings(value):
+    """Yields each string in a JSON value, so an escape cannot hide a credential."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
+def ask(name, prompt, workspace, model, budget, timeout):
+    """Runs one `claude -p` call and returns the reply, or raises Incomplete."""
+    command = ["claude", "-p", prompt, "--model", model, "--effort", os.environ["EFFORT"]]
+    command += ["--restricted", "--setting-sources", "", "--strict-mcp-config"]
+    command += ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]
+    command += ["--max-turns", os.environ["MAX_TURNS"], "--max-budget-usd", budget]
+    command += ["--no-session-persistence", "--output-format", "json"]
+    env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", DISABLE_AUTOUPDATER="1")
+    try:
+        done = subprocess.run(
+            command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise Incomplete(f"The {name} call did not end in {timeout // 60} minutes.")
+    try:
+        answer = json.loads(done.stdout)
+        cost, subtype = answer.get("total_cost_usd") or 0, str(answer.get("subtype"))
+    except (ValueError, AttributeError):
+        raise Incomplete(f"The {name} call stopped with exit code {done.returncode} and no result.")
+    print(f"{name}: {subtype}, ${cost:.2f}, {(answer.get('duration_ms') or 0) // 1000}s", flush=True)
+    if answer.get("is_error") or subtype != "success":
+        # For an API error, the CLI writes the message itself, such as a low credit balance.
+        detail = str(answer.get("result"))[:200] if answer.get("terminal_reason") == "api_error" else subtype
+        raise Incomplete(f"The {name} call failed: {'hidden' if has_credential(detail) else detail}.")
+    return answer.get("result") or ""
+
+
+def check(name, workspace):
+    """Runs a small call with the prompt file of that name."""
+    prompt = (PROMPTS / f"{name}.md").read_text()
+    return ask(name, prompt, workspace, os.environ["CHECK_MODEL"], os.environ["CHECK_BUDGET_USD"], 420)
+
+
+def numbers(name, workspace, limit):
+    """Runs a small call that replies with a JSON list of item numbers."""
+    try:
+        reply = json_block(check(name, workspace))
+    except ValueError:
+        raise Incomplete(f"The {name} call gave no valid JSON block.")
+    if not isinstance(reply, list) or not all(type(n) is int and 1 <= n <= limit for n in reply):
+        raise Incomplete(f"The {name} call gave numbers that do not exist.")
+    return set(reply)
+
+
+def write_numbered(path, items, fields):
+    rows = [{"number": n, **{field: item[field] for field in fields}} for n, item in enumerate(items, 1)]
+    path.write_text(json.dumps(rows, indent=2))
+
+
+def find(workspace):
+    """Runs /code-review and returns the findings that no earlier thread has."""
+    rules = [f"`rules/{path.name}`" for path in sorted((workspace / "rules").iterdir())]
+    prompt = (PROMPTS / "review.md").read_text().strip().replace("{effort}", os.environ["EFFORT"])
+    if rules:
+        prompt += f" Follow the rules of this repository in {' and '.join(rules)}."
+    reply = ask("review", prompt, workspace, os.environ["REVIEW_MODEL"], os.environ["REVIEW_BUDGET_USD"], 1080)
+    try:
+        findings = checked(json_block(reply))
+    except ValueError as error:
+        raise Incomplete(f"The review call gave no valid JSON block: {error}.")
+
+    lines = diff_lines((workspace / "diff.patch").read_text(errors="replace"))
+    for finding in findings:
+        finding["file"] = repo_path(finding["file"], workspace)
+        finding["in_diff"] = finding["line"] in lines.get(finding["file"], ())
+
+    fields = ("file", "line", "severity", "summary", "failure_scenario")
+    write_numbered(workspace / "findings.json", findings, fields)
+    threads = json.loads((workspace / "threads.json").read_text())
+    if findings and threads:
+        write_numbered(workspace / "earlier.json", threads, ("path", "line", "body"))
+        repeated = numbers("repeats", workspace, len(findings))
+        findings = [finding for n, finding in enumerate(findings, 1) if n not in repeated]
+        print(f"{len(repeated)} findings repeat an earlier thread.")
+    return findings
+
+
+def summarize(workspace):
+    """Returns the callout for the PR body, without text before or after it."""
+    lines = check("summary", workspace).splitlines()
+    starts = [n for n, line in enumerate(lines) if line.strip() == "> [!NOTE]"]
+    if not starts:
+        raise Incomplete("The summary call gave no summary.")
+    callout = []
+    for line in lines[starts[-1] :]:
+        if not line.startswith(">"):
+            break
+        callout.append(line.rstrip())
+    text = "\n".join(callout)
+    if not re.search(r"^> \*\*(Low|Medium|High) Risk\*\*$", text, re.MULTILINE):
+        raise Incomplete("The summary call gave no risk level.")
+    return text
+
+
+def review(workspace):
+    result = {"complete": False, "reason": "", "summary": "", "findings": []}
+    try:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise Incomplete(NO_KEY)
+        result["findings"] = find(workspace)
+        result["summary"] = summarize(workspace)
+        result["complete"] = True
+    except Incomplete as error:
+        result["reason"] = str(error)
+    if any(has_credential(text) for text in strings(result)):
+        reason = "The output had a credential pattern, and the workflow discarded it."
+        result = {"complete": False, "reason": reason, "summary": "", "findings": []}
+    return result, result["reason"]
+
+
+def check_threads(workspace):
+    threads = json.loads((workspace / "threads.json").read_text())
+    write_numbered(workspace / "threads.json", threads, ("path", "line", "body"))
+    try:
+        if not os.environ.get("ANTHROPIC_API_KEY"):
+            raise Incomplete(NO_KEY)
+        fixed = numbers("threads", workspace, len(threads))
+    except Incomplete as error:
+        return [], str(error)
+    return [thread["id"] for n, thread in enumerate(threads, 1) if n in fixed], ""
+
+
+if __name__ == "__main__":
+    mode, workspace, out = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3])
+    result, error = {"review": review, "threads": check_threads}[mode](workspace)
+    out.write_text(json.dumps(result))
+    set_output("written", "true")
+    if error:
+        annotate(error)
+        sys.exit(1)

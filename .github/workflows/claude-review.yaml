@@ -1,0 +1,227 @@
+# Shared workflow that reviews a PR with the /code-review command of Claude Code.
+# The caller sets the triggers and passes ANTHROPIC_API_KEY by name.
+# The caller job needs `contents: write` and `pull-requests: write`.
+#
+# A job that runs the model has a read-only token, and the model has no shell.
+# A job that writes to the PR runs no model. Each job gets its scripts from the
+# commit of this workflow, and none runs code of the PR.
+
+name: Shared Claude review
+
+on:
+  workflow_call:
+    inputs:
+      pr-number:
+        description: PR to review in a `workflow_dispatch` run. Other events name the PR themselves
+        type: string
+        default: ''
+      allow-forks:
+        description: Accept a PR from a fork, for a `/review` comment or a `workflow_dispatch` run
+        type: boolean
+        default: false
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: A PR from a fork gets no secrets, and the workflow skips it
+        required: false
+
+permissions: {}
+
+# A newer event of the same kind cancels the older run. A comment has its own
+# group, so no other comment can cancel a review.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'synchronize' && 'threads' || 'review' }}
+  cancel-in-progress: true
+
+env:
+  REVIEW_MODEL: claude-opus-5-6
+  CHECK_MODEL: claude-sonnet-5-6
+  EFFORT: medium
+  MAX_TURNS: 80
+  REVIEW_BUDGET_USD: 3
+  CHECK_BUDGET_USD: 1
+  # renovate: datasource=github-release-attachments depName=anthropics/claude-code
+  CLAUDE_VERSION: v2.1.353
+  CLAUDE_SHA256: 5b9c482edaf2426a923bfe0c1aa54f5742c1bbf7c910cadf230574ae3841cad4
+
+jobs:
+  review:
+    name: Full Review
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/review') &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request' &&
+      github.event.action != 'synchronize' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(github.event.pull_request.labels.*.name, 'dependencies') &&
+      !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr-number: ${{ steps.prepare.outputs.pr-number }}
+      head-sha: ${{ steps.prepare.outputs.head-sha }}
+      artifact: ${{ steps.upload.outcome == 'success' && format('claude-review-{0}', github.run_attempt) || '' }}
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Write the PR to the workspace
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}
+          ALLOW_FORKS: ${{ inputs.allow-forks }}
+          COMMENTED_AT: ${{ github.event.comment.created_at }}
+        run: python3 .claude-review/scripts/review/prepare.py "$RUNNER_TEMP/review"
+
+      - name: Install Claude Code
+        run: bash .claude-review/scripts/review/install.sh
+
+      - name: Review the PR
+        id: model
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 .claude-review/scripts/review/model.py review "$RUNNER_TEMP/review" "$RUNNER_TEMP/review.json"
+
+      - name: Upload the result
+        id: upload
+        if: ${{ !cancelled() && steps.model.outputs.written == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-review-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review.json
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish Review
+    needs: review
+    if: ${{ !cancelled() && needs.review.outputs.head-sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Download the result
+        if: needs.review.outputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.review.outputs.artifact }}
+          path: ${{ runner.temp }}/result
+
+      - name: Post the summary and the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.review.outputs.pr-number }}
+          HEAD_SHA: ${{ needs.review.outputs.head-sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 .claude-review/scripts/review/publish.py "$RUNNER_TEMP/result/review.json"
+
+  check-threads:
+    name: Check Threads
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action == 'synchronize' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.type != 'Bot' &&
+      !contains(github.event.pull_request.labels.*.name, 'dependencies') &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr-number: ${{ steps.prepare.outputs.pr-number }}
+      artifact: ${{ steps.upload.outcome == 'success' && format('claude-threads-{0}', github.run_attempt) || '' }}
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Write the PR and its open threads to the workspace
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .claude-review/scripts/review/prepare.py --open-threads-only "$RUNNER_TEMP/review"
+
+      - name: Install Claude Code
+        if: steps.prepare.outputs.open-threads != '0'
+        run: bash .claude-review/scripts/review/install.sh
+
+      - name: Find the repaired threads
+        id: model
+        if: steps.prepare.outputs.open-threads != '0'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 .claude-review/scripts/review/model.py threads "$RUNNER_TEMP/review" "$RUNNER_TEMP/threads.json"
+
+      - name: Upload the thread IDs
+        id: upload
+        if: steps.model.outputs.written == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-threads-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/threads.json
+          if-no-files-found: error
+          retention-days: 1
+
+  resolve-threads:
+    name: Resolve Threads
+    needs: check-threads
+    if: needs.check-threads.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # GitHub resolves a review thread only for a token with `contents: write`.
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Download the thread IDs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.check-threads.outputs.artifact }}
+          path: ${{ runner.temp }}/result
+
+      - name: Resolve the repaired threads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.check-threads.outputs.pr-number }}
+        run: python3 .claude-review/scripts/review/resolve.py "$RUNNER_TEMP/result/threads.json"
