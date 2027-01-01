@@ -172,6 +172,12 @@ class ModelTest(ScriptTest):
         self.assertEqual([f["file"] for f in findings], ["main.txt"] * 4 + ["other.txt"])
         self.assertEqual([f["in_diff"] for f in findings], [True, True, False, False, False])
 
+    def test_a_carriage_return_does_not_end_a_line(self):
+        patch = PATCH.replace("+1,2 @@\n one\n", "+1,3 @@\n one\n+10%\r20%\r30%\n")
+        (self.workspace / "diff.patch").write_bytes(patch.encode())
+        self.replies["/code-review"] = reply(block([finding(line=3), finding(line=4)]))
+        self.assertEqual([f["in_diff"] for f in self.run_model()[1]["findings"]], [True, False])
+
     def test_drops_a_finding_that_repeats_a_thread(self):
         self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])
         self.replies["/code-review"] = reply(block([finding(), finding(summary="Another fault.")]))

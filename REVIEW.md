@@ -5,7 +5,7 @@ Other windsorcli repositories call the workflows in `.github/workflows` and exte
 Report as important:
 
 - A job that gets more permissions than it needs, or a caller that has to grant more than before.
-- A job with a write token that runs a model, or that runs code or a script from a PR.
+- A job with a write token that runs a model, or that runs code or a script from a PR. The local path in `claude-code-review.yaml` is a decision, so do not report it.
 - An expression with text from an event, such as a branch name or a title, inside a `run:` script.
 - An action, image, or tool without a pinned SHA or digest.
 - A new required input, secret, or permission, or a renamed workflow, job, or output. It makes each caller change, so the PR needs the `breaking` label.

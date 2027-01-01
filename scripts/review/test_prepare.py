@@ -68,6 +68,15 @@ class PrepareTest(ScriptTest):
         self.assertEqual((self.workspace / "rules" / "CLAUDE.md").read_text(), "base rules\n")
         self.assertFalse((self.workspace / "rules" / "REVIEW.md").exists())
 
+    def test_follows_a_symlink_to_the_rules(self):
+        self.git("checkout", "--quiet", "main")
+        self.write("AGENTS.md", "agent rules\n")
+        os.symlink("AGENTS.md", self.repo / "REVIEW.md")
+        self.commit("link")
+        self.prepare()
+        self.assertEqual((self.workspace / "rules" / "REVIEW.md").read_text(), "agent rules\n")
+        self.assertEqual((self.workspace / "rules" / "CLAUDE.md").read_text(), "base rules\n")
+
     def test_ignores_the_git_attributes_of_the_pr(self):
         self.write(".gitattributes", "main.txt -diff ident\n")
         self.write("main.txt", "one\n$Id$\n")
@@ -145,6 +154,13 @@ class PrepareTest(ScriptTest):
         self.prepare()
         threads = json.loads((self.workspace / "threads.json").read_text())
         self.assertEqual([item["id"] for item in threads], ["PRRT_1", "PRRT_3", "PRRT_6"])
+
+    def test_ignores_the_threads_of_other_workflows(self):
+        old = "**Title**\n\n_High Severity_ · `main.txt:2`"
+        self.answers["POST threads None"] = thread_page([thread(1, body="Lint: too long."), thread(2, body=old)])
+        self.prepare()
+        threads = json.loads((self.workspace / "threads.json").read_text())
+        self.assertEqual([item["id"] for item in threads], ["PRRT_2"])
 
     def test_lists_only_open_threads_for_a_push(self):
         self.answers["POST threads None"] = thread_page([thread(1), thread(2, "github-actions", "person")])

@@ -83,9 +83,11 @@ def write_files(remote, base_ref, head_sha, workspace):
 
         (workspace / "rules").mkdir()
         for name in RULES:
-            if git("ls-tree", "refs/review/base", name, capture_output=True).stdout:
-                content = git("show", f"refs/review/base:{name}", capture_output=True).stdout
-                (workspace / "rules" / name).write_bytes(content)
+            request = f"refs/review/base:{name}\n".encode()
+            answer = git("cat-file", "--batch", "--follow-symlinks", input=request, capture_output=True).stdout
+            header, _, content = answer.partition(b"\n")
+            if header.split()[1:2] == [b"blob"]:
+                (workspace / "rules" / name).write_bytes(content[: int(header.split()[2])])
 
 
 def prepare(workspace, open_only=False):

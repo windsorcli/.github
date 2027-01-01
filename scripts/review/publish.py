@@ -6,8 +6,8 @@ of the last review. Important findings and at most three nits become review
 comments. The summary lists the pre-existing faults, and the findings on a line
 that the diff does not show, because GitHub rejects a comment there.
 
-Fails when the review did not complete, or when GitHub rejects the comments. In
-the second case, the job summary has them.
+Fails when the review did not complete, or when GitHub rejects the PR body or the
+comments. The job summary then has what GitHub rejected.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY.
 """
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from findings import checked
-from github import GitHubError, annotate, bot_threads, fail, gh, pr_number
+from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number
 
 START = "<!-- claude-code-review:summary -->"
 END = "<!-- /claude-code-review:summary -->"
@@ -60,7 +60,7 @@ def comment_body(finding):
     body = f"**{label}:** {finding['summary'].strip()}"
     if finding["failure_scenario"].strip():
         body += f"\n\n**How it fails:** {finding['failure_scenario'].strip()}"
-    return body
+    return f"{body}\n\n{FINDING}"
 
 
 def list_items(title, findings):
@@ -73,7 +73,7 @@ def list_items(title, findings):
     return f"\n\n**{title}**\n\n" + "\n".join(rows)
 
 
-def summary_block(result, elsewhere, existing, head_sha, run_url):
+def summary_block(result, elsewhere, existing, head_sha, run_url, note=""):
     if result["complete"]:
         text = result["summary"]
         footer = f"\n\nReviewed commit {head_sha}."
@@ -82,6 +82,7 @@ def summary_block(result, elsewhere, existing, head_sha, run_url):
         footer = f"\n\nSee the [run]({run_url}). Comment `/review` to start it again."
     text += list_items("Findings on lines outside the diff", elsewhere)
     text += list_items("Faults that were there before this PR", existing)
+    text += note
     # A marker in the text would end the block early at the next review.
     text = text.replace("<!--", "<!\u200b--")
     return f"{START}\n\n{text}{footer}\n\n{END}\n"
@@ -97,17 +98,22 @@ def publish(result):
     repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
     comments, elsewhere, existing = select(result["findings"])
 
-    def block(*lists):
-        return summary_block(result, *lists, head_sha, os.environ["RUN_URL"])
+    run_url, accepted = os.environ["RUN_URL"], True
 
     # A failed read stops the job here, so it cannot replace the author's text.
     current = gh(f"repos/{repo}/pulls/{number}")["body"]
-    body = new_body(current, block(elsewhere, existing))
+    body = new_body(current, summary_block(result, elsewhere, existing, head_sha, run_url))
     if len(body) > MAX_BODY:
         write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
-        body = new_body(current, block([], []))
-    gh(f"repos/{repo}/pulls/{number}", "PATCH", {"body": body})
-    print("Wrote the summary into the PR body.")
+        note = f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
+        body = new_body(current, summary_block(result, [], [], head_sha, run_url, note))
+    try:
+        gh(f"repos/{repo}/pulls/{number}", "PATCH", {"body": body})
+        print("Wrote the summary into the PR body.")
+    except GitHubError as error:
+        write_job_summary("Findings of the summary that GitHub did not accept", elsewhere + existing)
+        annotate(f"GitHub rejected the PR body with the summary. {error}")
+        accepted = False
 
     # A second run of this job finds its own comments.
     known = {(thread["path"], thread["body"]) for thread in bot_threads(repo, number)} if comments else set()
@@ -120,14 +126,14 @@ def publish(result):
         review = {"commit_id": head_sha, "event": "COMMENT", "comments": payload}
         try:
             gh(f"repos/{repo}/pulls/{number}/reviews", "POST", review)
+            print(f"Posted {len(payload)} comments.")
         except GitHubError as error:
             write_job_summary("Findings that GitHub did not accept", comments)
             annotate(f"GitHub rejected the comments. The job summary has them. {error}")
-            return False
-    print(f"Posted {len(payload)} comments.")
+            accepted = False
     if not result["complete"]:
         annotate(f"The review did not complete. {result['reason']}")
-    return result["complete"]
+    return result["complete"] and accepted
 
 
 def write_job_summary(title, findings):

@@ -115,7 +115,7 @@ def find(workspace):
     except ValueError as error:
         raise Incomplete(f"The review call gave no valid JSON block: {error}.")
 
-    lines = diff_lines((workspace / "diff.patch").read_text(errors="replace"))
+    lines = diff_lines((workspace / "diff.patch").read_bytes().decode(errors="replace"))
     for finding in findings:
         finding["file"] = repo_path(finding["file"], workspace)
         finding["in_diff"] = finding["line"] in lines.get(finding["file"], ())

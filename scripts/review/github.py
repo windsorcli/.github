@@ -8,6 +8,11 @@ import sys
 
 BOTS = {"github-actions", "claude"}
 
+# Other workflows also write as github-actions. The second form is the comment of
+# the review workflows that this one replaces.
+FINDING = "<!-- claude-code-review:finding -->"
+IS_FINDING = re.compile(re.escape(FINDING) + "|_(Low|Medium|High) Severity_")
+
 THREADS = """
 query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
   repository(owner:$owner, name:$name) { pullRequest(number:$number) {
@@ -62,7 +67,7 @@ def bot_threads(repo, number):
         page = data["repository"]["pullRequest"]["reviewThreads"]
         for node in page["nodes"]:
             comments = node["comments"]["nodes"]
-            if not comments or not is_bot(comments[0]):
+            if not comments or not is_bot(comments[0]) or not IS_FINDING.search(comments[0]["body"]):
                 continue
             threads.append(
                 {

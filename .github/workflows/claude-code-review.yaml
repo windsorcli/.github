@@ -1,5 +1,8 @@
 # Reviews the PRs of this repository. It calls the shared workflow by its local
-# path, so a PR that changes the review is reviewed by the changed version.
+# path, so a PR that changes the review is reviewed by the changed version. The
+# PR then also runs its own scripts with the key and a write token. That gives
+# nothing new to a person who can push a branch here, and a PR from a fork starts
+# no job.
 
 name: Claude Code Review
 

@@ -114,7 +114,15 @@ class PublishTest(ScriptTest):
         self.publish(*[finding(severity="pre_existing", summary="x" * 9000) for _ in range(8)])
         self.assertLess(len(self.body()), MAX_BODY)
         self.assertIn(CALLOUT, self.body())
+        self.assertIn("has 8 more findings that did not fit here", self.body())
         self.assertIn("x" * 9000, (self.root / "job-summary").read_text())
+
+    def test_posts_the_comments_when_github_rejects_the_body(self):
+        self.answers[f"PATCH {PR}"] = {"error": "HTTP 422"}
+        done = self.publish(finding(in_diff=True), finding(line=40, summary="Elsewhere."))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(len(self.comments()), 1)
+        self.assertIn("Elsewhere.", (self.root / "job-summary").read_text())
 
 
 class ResolveTest(ScriptTest):

@@ -94,7 +94,7 @@ jobs:
 | `pr-number` | | The PR for a `workflow_dispatch` run. |
 | `allow-forks` | `false` | Accept a PR from a fork for `/review` and `workflow_dispatch`. |
 
-The workflow sets its own concurrency group, so the caller MUST NOT set one.
+The workflow sets its own concurrency group, so the caller MUST NOT set one. A newer review of a PR cancels the older one.
 
 `ANTHROPIC_API_KEY` is optional because a PR from a fork gets no secrets. A review that starts without the key fails with a message that names the secret.
 

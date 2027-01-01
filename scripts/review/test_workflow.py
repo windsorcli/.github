@@ -42,27 +42,35 @@ def changed(event, path, value):
     return event
 
 
-def starts(job, github):
-    """Evaluates the `if` of a job, for the few operators that the workflow uses."""
-    condition = re.search(r"^    if: >-\n((?:      .*\n)+)", JOBS[job], re.MULTILINE)[1]
+def evaluate(expression, github):
+    """Evaluates an expression, for the few operators that the workflow uses."""
 
     def look_up(match):
-        values = [github]
-        for name in match[1].split("."):
+        values = [github if match[1] == "github" else github.get("inputs", {})]
+        for name in match[2].split("."):
             if name == "*":
                 values = values[0] or []
             else:
                 values = [value.get(name) if isinstance(value, dict) else None for value in values]
-        return repr(values if "*" in match[1] else values[0] if values[0] != {} else True)
+        return repr(values if "*" in match[2] else values[0] if values[0] != {} else True)
 
-    code = re.sub(r"!(?!=)", " not ", condition.replace("&&", " and ").replace("||", " or "))
-    code = re.sub(r"github\.([a-z_.*]+)", look_up, code)
+    code = re.sub(r"!(?!=)", " not ", expression.replace("&&", " and ").replace("||", " or "))
+    code = re.sub(r"\b(github|inputs)\.([a-z_.*-]+)", look_up, code)
     functions = {
         "contains": lambda items, item: item in items,
         "startsWith": lambda text, start: (text or "").startswith(start),
         "fromJSON": lambda text: re.findall(r'"(\w+)"', text),
     }
-    return bool(eval(" ".join(code.split()), {"__builtins__": {}}, functions))
+    return eval(" ".join(code.split()), {"__builtins__": {}}, functions)
+
+
+def starts(job, github):
+    return bool(evaluate(re.search(r"^    if: >-\n((?:      .*\n)+)", JOBS[job], re.MULTILINE)[1], github))
+
+
+def group(github):
+    text = re.search(r"^  group: >-\n((?:    .*\n)+)", WORKFLOW, re.MULTILINE)[1]
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda match: str(evaluate(match[1], github)), text, flags=re.DOTALL).strip()
 
 
 class StartTest(unittest.TestCase):
@@ -97,6 +105,21 @@ class StartTest(unittest.TestCase):
 
     def test_a_dispatch(self):
         self.assert_starts({"event_name": "workflow_dispatch", "repository": "o/r", "event": {}}, "review")
+
+
+class ConcurrencyTest(unittest.TestCase):
+    def test_all_reviews_of_a_pr_share_a_group(self):
+        opened = changed(PR_EVENT, "pull_request.number", 7)
+        comment = changed(COMMENT_EVENT, "issue.number", 7)
+        dispatch = {"event_name": "workflow_dispatch", "event": {}, "inputs": {"pr-number": "7"}, "run_id": 1}
+        self.assertEqual({group(event) for event in (opened, comment, dispatch)}, {"claude-review-7-review"})
+        self.assertEqual(group(changed(opened, "action", "synchronize")), "claude-review-7-threads")
+
+    def test_another_comment_has_its_own_group(self):
+        comment = changed(COMMENT_EVENT, "issue.number", 7) | {"run_id": 99}
+        for path, value in (("comment.body", "Thanks!"), ("comment.author_association", "NONE")):
+            with self.subTest(path):
+                self.assertEqual(group(changed(comment, path, value)), "claude-review-99-review")
 
 
 class TrustTest(unittest.TestCase):

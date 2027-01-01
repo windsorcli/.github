@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from github import FINDING
+
 SCRIPTS = Path(__file__).parent
 
 GH = f"""#!{sys.executable}
@@ -65,7 +67,7 @@ def finding(**changes):
     return base | changes
 
 
-def thread(number, *authors, resolved=False, body="**Important:** Old fault.", path="main.txt", line=2):
+def thread(number, *authors, resolved=False, body=f"Old fault. {FINDING}", path="main.txt", line=2):
     """A review thread as GraphQL returns it. An author that starts with "person" is not a bot."""
     comments = [
         {"body": body if n == 0 else "An answer.",

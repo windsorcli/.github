@@ -4,7 +4,9 @@
 #
 # A job that runs the model has a read-only token, and the model has no shell.
 # A job that writes to the PR runs no model. Each job gets its scripts from the
-# commit of this workflow, and none runs code of the PR.
+# commit of this workflow, and none runs code of the PR. The caller in this
+# repository is the exception: it uses the local path, so a PR from a branch here
+# runs its own version of the workflow and the scripts.
 
 name: Shared Claude review
 
@@ -26,10 +28,18 @@ on:
 
 permissions: {}
 
-# A newer event of the same kind cancels the older run. A comment has its own
-# group, so no other comment can cancel a review.
+# A newer review of a PR cancels the older one, and a push cancels only the thread
+# check of the push before it. Any other comment gets its own group, so it cannot
+# cancel a review.
 concurrency:
-  group: claude-review-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.action == 'synchronize' && 'threads' || 'review' }}
+  group: >-
+    claude-review-${{
+    github.event.pull_request.number ||
+    (startsWith(github.event.comment.body, '/review') &&
+    contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+    github.event.issue.number) ||
+    inputs.pr-number ||
+    github.run_id }}-${{ github.event.action == 'synchronize' && 'threads' || 'review' }}
   cancel-in-progress: true
 
 env:
