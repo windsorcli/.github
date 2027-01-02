@@ -27,8 +27,8 @@ def order(finding):
 def render(ref):
     """Render the report for one ref.
 
-    `ref` holds the ref name, commit, BOM digest, scan facts, and one entry
-    per image in `images`.
+    `ref` holds the ref name, commit, BOM digest, scan facts, one entry per
+    image in `images`, and the parent blueprints in `inherited`.
     """
     scanned = [image for image in ref["images"] if not image.get("error")]
     failed = [image for image in ref["images"] if image.get("error")]
@@ -46,6 +46,14 @@ def render(ref):
         f"- Images: {len(ref['images'])}, scanned: {len(scanned)}, not scanned: {len(failed)}",
         "",
     ]
+    inherited = ref["inherited"]
+    if inherited["parents"]:
+        lines += ["## Parent blueprints", ""]
+        lines += [f"Images left out because a parent blueprint has them: {inherited['images']}. This report does not cover them. Only a scan of the parent at the digest below does.", ""]
+        lines += table(
+            ["Parent", "Tag", "Digest", "Images"],
+            [[p["name"], p["tag"], p["digest"], p["images"]] for p in inherited["parents"]],
+        )
     totals = finding_rules.severity_totals(scanned)
     lines += ["## All findings by severity", ""]
     lines += table(finding_rules.SEVERITIES, [[totals[s] for s in finding_rules.SEVERITIES]])

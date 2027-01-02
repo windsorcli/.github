@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Scan the images of each given ref of a blueprint repo with Grype.
 
-Writes a report per ref and `findings.json` to the output directory. It keeps
-the findings out of the log and the job summary. Exits with status 1 when an
-image of a BOM was not scanned, after the report is written.
+Writes a report per ref and `findings.json` to the output directory. It scans
+only the images that the blueprint adds, and counts the images of its parent
+blueprints as left out. It keeps the findings out of the log and the job
+summary. Exits with status 1 when an image of a BOM was not scanned, after the
+report is written.
 """
 
 import argparse
@@ -28,6 +30,10 @@ import vex
 VEX_PATH = os.path.join("security", "vex.openvex.json")
 RATE_LIMITED = re.compile(r"toomanyrequests|429|rate limit", re.IGNORECASE)
 PERMANENT = re.compile(r"manifest unknown|name unknown|unauthorized|denied|no child with platform|mismatched platform", re.IGNORECASE)
+
+
+class MissingGraph(ValueError):
+    """The BOM has a parent blueprint and no graph entry for it."""
 
 
 def log(message):
@@ -93,20 +99,64 @@ def read_bom(repo, commit, work, args):
     return bom, document
 
 
+# sha256_of returns the SHA-256 hash of a BOM component, or an empty string when it has none.
+def sha256_of(component):
+    return next((h["content"] for h in component.get("hashes") or [] if h.get("alg") == "SHA-256"), "")
+
+
+# parent_images returns the parent blueprints of a BOM and the bom-refs of the images that they pull.
+# A parent is a data component. Its images are the ones the dependencies graph reaches from it, through
+# its own parents too, so the counts of two parents can overlap. Raises MissingGraph when the graph
+# has no entry for a parent.
+def parent_images(document):
+    components = document.get("components") or []
+    containers = {c.get("bom-ref") for c in components if c.get("type") == "container"} - {None}
+    graph = {d.get("ref"): d.get("dependsOn") or [] for d in document.get("dependencies") or []}
+    parents, inherited = [], set()
+    for component in components:
+        if component.get("type") != "data":
+            continue
+        name = component.get("name", "")
+        if component.get("bom-ref") not in graph:
+            raise MissingGraph(f"the dependencies graph has no entry for the parent blueprint {name!r}")
+        reached, queue = set(), [component["bom-ref"]]
+        while queue:
+            for target in graph.get(queue.pop(), []):
+                if target not in reached:
+                    reached.add(target)
+                    queue.append(target)
+        images = reached & containers
+        inherited |= images
+        digest = sha256_of(component)
+        parents.append(
+            {
+                "name": name,
+                "tag": component.get("version", ""),
+                "digest": f"sha256:{digest}" if digest else "",
+                "images": len(images),
+            }
+        )
+    return parents, inherited
+
+
+# bom_images returns the images that the blueprint adds, and what it inherits: the number of images
+# left out and each parent blueprint.
 def bom_images(bom):
+    document = json.loads(bom)
+    parents, inherited = parent_images(document)
     images = []
-    for component in json.loads(bom).get("components") or []:
-        if component.get("type") != "container":
+    for component in document.get("components") or []:
+        if component.get("type") != "container" or component.get("bom-ref") in inherited:
             continue
         name, tag = component.get("name", ""), component.get("version", "")
-        digest = next((h["content"] for h in component.get("hashes") or [] if h.get("alg") == "SHA-256"), "")
+        digest = sha256_of(component)
         reference = f"{name}:{tag}" if tag and not tag.startswith("sha256:") else name
         if digest:
             reference += f"@sha256:{digest}"
         elif tag.startswith("sha256:"):
             reference += f"@{tag}"
         images.append({"image": reference, "name": name, "tag": tag})
-    return images
+    return images, {"images": len(inherited), "parents": parents}
 
 
 class Scanner:
@@ -202,7 +252,8 @@ def findings_document(refs, scan_date, grype_version):
     """Build `findings.json`.
 
     `findings` holds the findings at the limit only. `severityTotals` counts
-    every finding of each ref.
+    every finding of each ref. `inherited` names the parent blueprints of each ref
+    and counts the images left out because of them.
     """
     rows = {}
     for ref in refs:
@@ -238,6 +289,7 @@ def findings_document(refs, scan_date, grype_version):
         "dbBuilt": next((ref["dbBuilt"] for ref in refs if ref["dbBuilt"]), ""),
         "refs": [ref["ref"] for ref in refs],
         "notScanned": not_scanned,
+        "inherited": {ref["ref"]: ref["inherited"] for ref in refs},
         "severityTotals": {ref["ref"]: finding_rules.severity_totals(ref["images"]) for ref in refs},
         "findings": [rows[key] for key in sorted(rows)],
     }
@@ -288,6 +340,10 @@ def main(argv=None):
             for name in parse_refs(args.refs):
                 commit = resolve(repo, name)
                 bom, document = read_bom(repo, commit, work, args)
+                try:
+                    images, inherited = bom_images(bom)
+                except MissingGraph as error:
+                    raise SystemExit(f"Cannot tell which images of {name} are inherited: {error}.")
                 vex_file = ""
                 if document:
                     prepared = json.dumps(vex.for_grype(document), sort_keys=True).encode()
@@ -304,7 +360,8 @@ def main(argv=None):
                         "vex": document,
                         "vexFile": vex_file,
                         "stale": vex.stale(document, now) if document else [],
-                        "images": bom_images(bom),
+                        "images": images,
+                        "inherited": inherited,
                     }
                 )
         finally:
@@ -313,7 +370,7 @@ def main(argv=None):
                     subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", os.path.join(work, name)], capture_output=True)
 
         for ref in refs:
-            if not ref["images"]:
+            if not ref["images"] and not ref["inherited"]["images"]:
                 raise SystemExit(f"The BOM of {ref['ref']} has no container images.")
         run(["grype", "db", "update"])
         scanner = Scanner(work)
