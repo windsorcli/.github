@@ -97,7 +97,7 @@ class FileTest(ScriptTest):
     def test_an_issue_of_the_first_run_counts_also_when_the_model_links_it(self):
         mine = {"login": "github-actions[bot]"}
         self.answers[EARLIER] = {"body": [
-            {"number": 20 + line, "body": marker("7", SHA, bug(line)), "user": mine} for line in (2, 3, 4)
+            {"number": 20 + line, "body": marker("7", SHA, bug(line)), "user": mine, "state": "open"} for line in (2, 3, 4)
         ]}
         self.file(*[bug(line, issue=20 + line) for line in (2, 3, 4)], bug(5))
         self.assertEqual(self.filed(), [])
@@ -119,12 +119,12 @@ class FileTest(ScriptTest):
     def test_a_second_run_links_the_issue_of_the_first(self):
         text = f"Text.\n\n{marker('7', SHA, bug())}\n\nA person added this."
         mine, other = {"login": "github-actions[bot]"}, {"login": "stranger"}
-        self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": mine}]}
+        self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": mine, "state": "open"}]}
         self.file(bug(2), bug(3), bug(4), bug(5))
         self.assertEqual(len(self.filed()), 2)
         self.assertIn("- [#21]", self.body())
-        self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": other},
-                                          {"number": 22, "body": None, "user": mine}]}
+        self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": other, "state": "open"},
+                                          {"number": 22, "body": None, "user": mine, "state": "open"}]}
         self.file(bug())
         self.assertEqual(len(self.filed()), 3)
 
@@ -133,6 +133,37 @@ class FileTest(ScriptTest):
         self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": {"login": "github-actions[bot]"}}]}
         self.file(bug())
         self.assertEqual(len(self.filed()), 1)
+
+    def earlier(self, *bugs, state="open"):
+        mine = {"login": "github-actions[bot]"}
+        self.answers[EARLIER] = {"body": [
+            {"number": 21 + n, "body": marker("7", SHA, item), "user": mine, "state": state} for n, item in enumerate(bugs)
+        ]}
+
+    def test_a_second_review_of_the_commit_counts_the_issues_of_the_first(self):
+        later = [bug(10), bug(20), bug(30)]
+        self.show(*later)
+        self.earlier(bug(2), bug(3), bug(4))
+        self.assertEqual(self.file(*later).returncode, 0)
+        self.assertEqual((self.filed(), self.sent("PATCH", PR)), ([], []))
+        self.earlier(bug(2), bug(3))
+        self.file(*later)
+        self.assertEqual(len(self.filed()), 1)
+
+    def test_another_bug_at_the_same_line_gets_its_own_issue(self):
+        other = bug(summary="Another fault at this line.")
+        self.show(other)
+        self.earlier(bug())
+        self.file(other)
+        self.assertEqual(len(self.filed()), 1)
+        self.assertIn("- [#30]", self.body())
+        self.assertNotIn("#21", self.body())
+
+    def test_says_that_the_issue_of_an_earlier_run_is_closed(self):
+        self.earlier(bug(), state="closed")
+        self.file(bug())
+        self.assertEqual(self.filed(), [])
+        self.assertIn("- [#21](https://github.example/o/r/issues/21) (closed): `main.txt:2`", self.body())
 
     def test_names_the_release_branch(self):
         self.show(bug(), base="release/v1.0.x")
@@ -200,6 +231,16 @@ class CleanTest(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text):
                 self.assertEqual(clean(text, 200), expected)
+
+    def test_a_commit_sha_is_no_link(self):
+        for sha in ("3d3c42e", "3D3C42E5AAC5", "3d3c42e5aac5ba805825da76410c181273ba90b1"):
+            with self.subTest(sha):
+                cleaned = clean(f"At _{sha}_, (#{sha}).", 200)
+                self.assertEqual(cleaned.replace(BREAK, ""), f"At _{sha}_, (#{sha}).")
+                self.assertNotRegex(cleaned, "[0-9A-Fa-f]{7}")
+        for text in ("Run `git show 3d3c42e5`.", "3d3c42 is short", "x3d3c42e5 is a name", "Set 2147483648 bytes", "a" * 41):
+            with self.subTest(text):
+                self.assertEqual(clean(text, 200), text)
 
     def test_a_command_in_a_code_span_stays(self):
         text = "Run `curl https://x.test/a` or `npm i pkg@1.2 <x> #3`."
