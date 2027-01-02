@@ -66,7 +66,7 @@ def diff_lines(patch):
 
     It counts the lines of each hunk, so a changed line that looks like a file header does
     not start a file. A removed file has its old path and no lines, like on GitHub. So does a
-    renamed or binary file with no hunk, under its new path.
+    renamed or binary file with no hunk, under its new path. A name that Git quotes is left out.
     """
     files, path, old, new, line = {}, None, 0, 0, 0
     for text in patch.split("\n"):
@@ -79,7 +79,7 @@ def diff_lines(patch):
                 line, new = line + 1, new - 1
             if not text.startswith("+"):
                 old -= 1
-        elif match := re.fullmatch(r"diff --git a/(.+) b/\1|rename to (.+)", text, re.DOTALL):
+        elif match := re.fullmatch(r"diff --git a/(.+) b/\1|rename to ([^\"].*)", text, re.DOTALL):
             files.setdefault(match[1] or match[2], set())
         elif text.startswith("+++ "):
             path = text[6:].rstrip("\t") if text.startswith("+++ b/") else None

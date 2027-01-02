@@ -7,10 +7,8 @@ import re
 import unicodedata
 
 BREAK = "\u200b"
-MAX_TEXT = 1500
-MAX_PLACE = 500
 # A row of a list has a place, a summary, and a scenario.
-MAX_ROW = 2 * MAX_TEXT + MAX_PLACE
+MAX_ROW = 3500
 # The start of a mention, a reference, an HTML tag or entity, a link, and a bare URL.
 ACTIVE = re.compile(r"@|#(?=\d)|\bGH-(?=\d)|<|&(?=[#\w])|\](?=\\*[(\[:])|:(?=\\*/)|\bwww(?=\\*\.)", re.IGNORECASE)
 # GitHub links a commit SHA of 7 characters or more. A word of digits only stays whole,
@@ -24,7 +22,8 @@ def clean(text, limit):
     The break after an active character has no width, so a person reads the same text. GitHub
     makes nothing active in a code span, so a command there stays ready to copy. That holds only
     when each backtick stands alone and has no backslash before it. A comment always gets the
-    break, because the scripts look for markers in code spans too.
+    break, because the scripts look for markers in code spans too. Text that shares a line MUST
+    be joined before this call, because a backtick in one part can pair with one in the next.
     """
     text = " ".join(text.split())
     text = "".join(character for character in text if not unicodedata.category(character).startswith("C"))
@@ -37,6 +36,6 @@ def clean(text, limit):
 
 
 def place(finding):
-    """Returns the file and the line of a finding as a code span."""
+    """Returns the file and the line of a finding as a code span. The caller cleans it with its line."""
     line = f":{finding['line']}" if finding["line"] else ""
-    return clean(f"`{finding['file'].replace('`', '')}{line}`", MAX_PLACE)
+    return f"`{finding['file'].replace('`', '')}{line}`"

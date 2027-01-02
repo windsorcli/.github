@@ -100,7 +100,7 @@ def issue_for(bug, branch, number, mark):
     sha = os.environ["HEAD_SHA"]
     paragraphs = (
         f"The Claude review of #{number} found this bug in code that is older than the PR. Nobody has confirmed it yet.",
-        f"**Where:** [{place(bug)}]({url}/blob/{sha}/{quote(bug['file'])}#L{bug['line']}) at commit {sha}",
+        f"**Where:** [{clean(place(bug), MAX_DETAIL)}]({url}/blob/{sha}/{quote(bug['file'])}#L{bug['line']}) at commit {sha}",
         f"**Branch:** `{branch}`",
         f"**Trigger:** {clean(bug['trigger'], MAX_DETAIL)}",
         f"**Wrong result:** {clean(bug['result'], MAX_DETAIL)}",

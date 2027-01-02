@@ -6,7 +6,7 @@ from pathlib import Path
 from fakes import CALLOUT, ScriptTest
 from issues import MAX_TITLE, marker
 from summary import END, render
-from text import BREAK, MAX_TEXT, clean
+from text import BREAK, MAX_ROW, clean
 
 PR = "repos/o/r/pulls/7"
 EARLIER = "GET repos/o/r/issues?creator=github-actions%5Bbot%5D&state=all&per_page=100"
@@ -255,7 +255,7 @@ class CleanTest(unittest.TestCase):
     def test_is_one_line_of_limited_length(self):
         self.assertEqual(clean("a\n::error::b\r\n\n# c\u2028d\x1b[1m", 99), "a ::error::b # c d[1m")
         self.assertEqual(clean("a\u202eb\u200bc", 99), "abc")
-        self.assertEqual(len(clean("x" * 2000, MAX_TEXT)), MAX_TEXT)
+        self.assertEqual(len(clean("x" * 9000, MAX_ROW)), MAX_ROW)
         self.assertEqual(len(clean("x" * 2000, MAX_TITLE)), MAX_TITLE)
 
 

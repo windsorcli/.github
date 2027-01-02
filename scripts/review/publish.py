@@ -28,7 +28,7 @@ from pathlib import Path
 from findings import checked
 from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number, write_job_summary
 from summary import OLDER, find, is_newer, read, render, wrap
-from text import MAX_TEXT, clean, place
+from text import MAX_ROW, clean, place
 
 MAX_NITS = 3
 
@@ -61,24 +61,23 @@ def select(findings):
 
 
 def scenario(finding):
-    """Returns the paragraph that says how the fault fails, or an empty string."""
-    text = clean(finding["failure_scenario"], MAX_TEXT)
-    return f"**How it fails:** {text}" if text else ""
+    """Returns the text that says how the fault fails, or an empty string."""
+    return f"**How it fails:** {finding['failure_scenario']}" if finding["failure_scenario"].strip() else ""
 
 
 def comment_body(finding):
     """Returns the text of the comment, which names the place when the comment is not on it."""
     label = {"important": "Important", "nit": "Nit"}[finding["severity"]]
     where = "" if finding["in_diff"] else f"{place(finding)}: "
-    parts = (f"**{label}:** {where}{clean(finding['summary'], MAX_TEXT)}", scenario(finding), FINDING)
-    return "\n\n".join(part for part in parts if part)
+    parts = (f"**{label}:** {where}{finding['summary']}", scenario(finding))
+    return "\n\n".join([clean(part, MAX_ROW) for part in parts if part] + [FINDING])
 
 
 def report(title, findings):
     """Writes the findings into the job summary."""
     if findings:
-        rows = (f"- {place(f)}: {clean(f['summary'], MAX_TEXT)} {scenario(f)}".rstrip() for f in findings)
-        write_job_summary(title, *rows)
+        rows = (f"{place(f)}: {f['summary']} {scenario(f)}" for f in findings)
+        write_job_summary(title, *(f"- {clean(row, MAX_ROW)}" for row in rows))
 
 
 def warning(run_url):
@@ -122,7 +121,7 @@ def write_body(path, pr, result):
 def publish(result):
     repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
     if not result["complete"]:
-        write_job_summary("The review did not complete", clean(result["reason"], MAX_TEXT))
+        write_job_summary("The review did not complete", clean(result["reason"], MAX_ROW))
     if result["missing"]:
         write_job_summary("Shared files that the review did not see", *(f"- {line}" for line in result["missing"].splitlines()))
     if result["hold"]:

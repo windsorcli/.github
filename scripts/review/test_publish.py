@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 
 from fakes import CALLOUT, ScriptTest, finding, thread, thread_page
@@ -142,6 +143,15 @@ class PublishTest(ScriptTest):
             self.assertEqual(written.replace(FINDING, "").count("<!--"), 0)
         self.assertIn(f"`a <!{BREAK}-- x:40`", texts[1])
         self.assert_only_the_summary()
+
+    def test_a_backtick_of_one_part_does_not_open_the_next(self):
+        text = {"summary": "The ` is `<b>`.", "failure_scenario": "Run `<img src=x>`."}
+        long = finding(file="x" * 4000, line=40, changed_file="main.txt", summary="See `@person`.")
+        self.publish(finding(severity="pre_existing", **text), finding(in_diff=True, **text), long)
+        for written in (self.job_summary(), self.comments()[0]["body"], self.file_comments()[0]["body"]):
+            for line in written.replace(FINDING, "").split("\n"):
+                outside = "".join(re.split("(`[^`]+`)", line)[::2])
+                self.assertNotRegex(outside, r"<\w|@\w")
 
     def test_a_pr_from_a_fork_gets_the_same_comments_and_body(self):
         found = [finding(in_diff=True), finding(line=40, changed_file="main.txt"), finding(severity="pre_existing")]
@@ -294,7 +304,8 @@ class DiffLinesTest(unittest.TestCase):
         patch = "\n".join([
             "diff --git a/old b/new", "similarity index 100%", "rename from old", "rename to new",
             "diff --git a/run b/run", "old mode 100644", "new mode 100755",
-            "diff --git a/p.png b/p.png", "Binary files a/p.png and b/p.png differ", "",
+            "diff --git a/p.png b/p.png", "Binary files a/p.png and b/p.png differ",
+            "diff --git a/q \"b/q\\t\"", "rename from q", "rename to \"q\\t\"", "",
         ])
         self.assertEqual(diff_lines(patch), {"new": set(), "run": set(), "p.png": set()})
 
