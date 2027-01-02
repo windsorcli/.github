@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Scan the images of each given ref of a blueprint repo with Grype.
 
-Writes a report per ref and `findings.json` to the output directory. Exits
-with status 1 when an image of a BOM was not scanned, after the report is
+Writes a report per ref and `findings.json` to the output directory. It keeps
+the findings out of the log and the job summary. Exits with status 1 when an image of a BOM was not scanned, after the report is
 written.
 """
 
@@ -28,7 +28,6 @@ import vex
 VEX_PATH = os.path.join("security", "vex.openvex.json")
 RATE_LIMITED = re.compile(r"toomanyrequests|429|rate limit", re.IGNORECASE)
 PERMANENT = re.compile(r"manifest unknown|name unknown|unauthorized|denied|no child with platform|mismatched platform", re.IGNORECASE)
-SUMMARY_LIMIT = 1_000_000
 
 
 def log(message):
@@ -327,12 +326,10 @@ def main(argv=None):
             ref["dbBuilt"] = next((i["dbBuilt"] for i in ref["images"] if i.get("dbBuilt")), "")
         add_newer_tags(scanner, refs, args.concurrency)
 
-        summaries = []
         for ref in refs:
             target = os.path.join(out, directory_name(ref["ref"]))
             os.makedirs(target, exist_ok=True)
             text = report.render(ref)
-            summaries.append(text)
             with open(os.path.join(target, "vulnerability-report.md"), "w", encoding="utf-8") as handle:
                 handle.write(text)
             write_raw(os.path.join(target, "vulnerability-report.json.gz"), ref["images"])
@@ -343,8 +340,6 @@ def main(argv=None):
     document = findings_document(refs, scan_date, grype_version)
     with open(os.path.join(out, "findings.json"), "w", encoding="utf-8") as handle:
         json.dump(document, handle, indent=2)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        write_summary(os.environ["GITHUB_STEP_SUMMARY"], summaries)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write("report=true\n")
@@ -352,16 +347,6 @@ def main(argv=None):
         log(f"{len(document['notScanned'])} images were not scanned.")
         return 1
     return 0
-
-
-def write_summary(path, summaries):
-    """Add the reports to the job summary, which GitHub limits to 1 MiB."""
-    text = "\n\n".join(summaries).encode()
-    if len(text) > SUMMARY_LIMIT:
-        text = text[:SUMMARY_LIMIT].rsplit(b"\n", 1)[0]
-        text += b"\n\nThe summary is cut. The report artifact has all of it."
-    with open(path, "ab") as handle:
-        handle.write(text + b"\n")
 
 
 if __name__ == "__main__":

@@ -162,9 +162,9 @@ Renovate opens the PR for a new version of the Claude Code CLI and does not merg
 
 ## Image vulnerability scan
 
-`image-vulnerability-scan.yaml` scans the container images of a blueprint with Grype. For each ref, it makes the BOM with `windsor show artifacts -o cyclonedx` and pulls each image for `linux/amd64` from its registry. A finding needs action when its severity is Critical or when it is in the CISA KEV catalog. For each image with such a finding, the workflow also scans the newest patch tag of the same minor version and the newest release tag, and reports what each tag removes and adds.
+`image-vulnerability-scan.yaml` scans the container images of a blueprint with Grype. The caller MUST be a private or internal repository, because its artifacts and issues hold the findings. In any other repository the run fails before the scan, with no report and no issue. The caller can scan itself or another repository that its `github.token` can read, such as a public one. For each ref, it makes the BOM with `windsor show artifacts -o cyclonedx` and pulls each image for `linux/amd64` from its registry. A finding needs action when its severity is Critical or when it is in the CISA KEV catalog. For each image with such a finding, the workflow also scans the newest patch tag of the same minor version and the newest release tag, and reports what each tag removes and adds.
 
-This caller scans `main` each day:
+This caller, in a private repository, scans `main` of `windsorcli/core` each day:
 
 ```yaml
 name: Scan images
@@ -183,6 +183,7 @@ jobs:
       contents: read
       issues: write
     with:
+      repository: windsorcli/core
       refs: main
     secrets:
       SLACK_RELEASE_WEBHOOK_URL: ${{ secrets.SLACK_RELEASE_WEBHOOK_URL }}
@@ -192,7 +193,8 @@ GitHub checks the permissions of all jobs before a run starts, so the caller giv
 
 | Input | Default | Use |
 |---|---|---|
-| `refs` | | Branches, tags, or commits of the calling repository to scan, one per line. Required. |
+| `repository` | calling repository | Blueprint repository to scan, as `owner/name`. |
+| `refs` | | Branches, tags, or commits of the scanned repository to scan, one per line. Required. |
 | `context` | default context | Context for `windsor init`. |
 | `all-artifacts` | `true` | Scan every image the blueprint can use. Set `false` to scan only the images of the context. |
 | `publish-issue` | `true` | Create or update the findings issue and post to Slack. Set `false` to make only the reports. |
@@ -202,7 +204,7 @@ GitHub checks the permissions of all jobs before a run starts, so the caller giv
 
 The artifact has one directory for each ref with `vulnerability-report.md`, `vulnerability-report.json.gz` (the Grype output for every image, with every severity), and a copy of the OpenVEX file. The report gives the scan date, the Grype version, the build date of the vulnerability database, and the digest of the BOM. A result is true on the date of the scan only.
 
-The findings issue is titled "Image vulnerability findings". It has one row for each image, with the IDs at the limit; the report names the packages. The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
+The findings issue is in the calling repository and is titled "Image vulnerability findings: `owner/name`", after the scanned repository. A caller that scans several repositories gets one issue for each, and MUST give each call its own `artifact-name` when the calls are in one run. The issue has one row for each image, with the IDs at the limit; the report names the packages. The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
 
 An image that cannot be scanned is listed as not scanned, and the run fails after it writes the reports. A finding does not fail the run.
 
