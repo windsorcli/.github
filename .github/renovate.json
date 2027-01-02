@@ -12,9 +12,33 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+_VERSION: (?<currentValue>\\S+)\\n\\s*\\w+_SHA256: (?<currentDigest>[a-f0-9]{64})"
       ]
+    },
+    {
+      "description": "Moves the CLI commit that the image scan builds",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/image-vulnerability-scan\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>git-refs) depName=(?<depName>\\S+) packageName=(?<packageName>\\S+) currentValue=(?<currentValue>\\S+)\\n\\s*WINDSOR_COMMIT: (?<currentDigest>[a-f0-9]{40})"
+      ]
+    },
+    {
+      "description": "Moves the Go image that builds the CLI for the image scan",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/image-vulnerability-scan\\.yaml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+)\\n\\s*GO_IMAGE: [^:\\s]+:(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ]
     }
   ],
   "packageRules": [
+    {
+      "description": "A commit has no release timestamp, and a person reviews the CLI code that the scan runs",
+      "matchDepNames": ["windsorcli/cli"],
+      "matchDatasources": ["git-refs"],
+      "minimumReleaseAge": null,
+      "schedule": ["at any time"],
+      "automerge": false
+    },
     {
       "description": "A person runs the short test of the review before a new CLI version merges",
       "matchPackageNames": ["anthropics/claude-code"],

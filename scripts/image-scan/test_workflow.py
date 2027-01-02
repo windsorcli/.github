@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -5,6 +6,7 @@ import textwrap
 import unittest
 
 WORKFLOW = os.path.join(os.path.dirname(__file__), "..", "..", ".github", "workflows", "image-vulnerability-scan.yaml")
+RENOVATE = os.path.join(os.path.dirname(__file__), "..", "..", ".github", "renovate.json")
 
 
 def first_step():
@@ -36,6 +38,30 @@ class GuardTest(unittest.TestCase):
             result = self.run_guard(visibility)
             self.assertEqual(result.returncode, 1, visibility)
             self.assertIn("::error::", result.stdout)
+
+
+class CliPinTest(unittest.TestCase):
+    # renovate_match applies the Renovate pattern that names a variable to the workflow.
+    def renovate_match(self, variable):
+        with open(WORKFLOW, encoding="utf-8") as handle:
+            workflow = handle.read()
+        with open(RENOVATE, encoding="utf-8") as handle:
+            managers = json.load(handle)["customManagers"]
+        patterns = [m for manager in managers for m in manager["matchStrings"] if variable in m]
+        return re.search(patterns[0].replace("(?<", "(?P<"), workflow)
+
+    # test_renovate_finds_the_cli_commit checks the pattern, because one that no longer matches
+    # stops the updates with no error.
+    def test_renovate_finds_the_cli_commit(self):
+        match = self.renovate_match("WINDSOR_COMMIT")
+        self.assertRegex(match.group("currentDigest"), r"^[a-f0-9]{40}$")
+        self.assertEqual(match.group("currentValue"), "main")
+
+    # test_renovate_finds_the_go_image checks the pattern for the same reason.
+    def test_renovate_finds_the_go_image(self):
+        match = self.renovate_match("GO_IMAGE")
+        self.assertRegex(match.group("currentValue"), r"^\d+\.\d+\.\d+$")
+        self.assertRegex(match.group("currentDigest"), r"^sha256:[a-f0-9]{64}$")
 
 
 class ScanStepTest(unittest.TestCase):
