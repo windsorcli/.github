@@ -26,6 +26,8 @@ with open(root / "gh.log", "a") as log:
     log.write(json.dumps([method, path, payload]) + "\\n")
 if path == "graphql":
     path = "resolve" if payload["query"].startswith("mutation") else f"threads {{payload['variables']['cursor']}}"
+    if payload["query"].lstrip().startswith("query($owner:String!, $name:String!, $states"):
+        path = f"issues {{payload['variables']['states'][0]}} {{payload['variables']['cursor']}}"
 answer = json.loads((root / "gh.json").read_text()).get(f"{{method}} {{path}}")
 if answer is None or "error" in answer:
     sys.exit((answer or {{}}).get("error", f"no saved answer for {{method}} {{path}}"))
@@ -87,6 +89,16 @@ def thread(number, *authors, resolved=False, body=f"Old fault. {FINDING}", path=
 def thread_page(threads, cursor=None):
     page = {"pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}, "nodes": threads}
     return {"body": {"data": {"repository": {"pullRequest": {"reviewThreads": page}}}}}
+
+
+def issue(number, title="Another bug", state="OPEN", body="Text.", reason=None, closed=None):
+    """An issue as GraphQL returns it."""
+    return {"number": number, "title": title, "body": body, "state": state, "stateReason": reason, "closedAt": closed}
+
+
+def issue_page(issues, cursor=None):
+    page = {"pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor}, "nodes": issues}
+    return {"body": {"data": {"repository": {"issues": page}}}}
 
 
 class ScriptTest(unittest.TestCase):

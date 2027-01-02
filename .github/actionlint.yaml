@@ -1,5 +1,5 @@
 paths:
-  .github/workflows/{claude-review,image-vulnerability-scan}.yaml:
+  .github/workflows/{claude-review,claude-review-issues,image-vulnerability-scan}.yaml:
     ignore:
       # actionlint does not know these job context properties and this key yet.
       - 'property "workflow_(repository|sha)" is not defined'

@@ -1,0 +1,138 @@
+# Shared workflow that files the older bugs of a Claude review as GitHub issues.
+# A caller adds it as a second job after claude-review.yaml, with its own permissions,
+# so a repository without that job needs no `issues: write`.
+#
+# The same rules apply as in claude-review.yaml: the job that runs the model has a
+# read-only token, and the job that writes runs no model and no code of the PR.
+# Only the PR body links to the issues. When a job fails, the body keeps the
+# text that the review wrote.
+
+name: Shared Claude review issues
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: The output `artifact` of claude-review.yaml
+        type: string
+        required: true
+      pr-number:
+        description: The output `pr-number` of claude-review.yaml
+        type: string
+        required: true
+      head-sha:
+        description: The output `head-sha` of claude-review.yaml
+        type: string
+        required: true
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: The key for the comparison with the existing issues
+        required: true
+
+permissions: {}
+
+# Two PRs can find the same bug. The second run waits, so it sees the issue of the first.
+concurrency:
+  group: claude-review-issues
+  queue: max
+
+env:
+  CHECK_MODEL: claude-sonnet-5-6
+  EFFORT: medium
+  MAX_TURNS: 80
+  CHECK_BUDGET_USD: 1
+  # renovate: datasource=github-release-attachments depName=anthropics/claude-code
+  CLAUDE_VERSION: v2.1.353
+  CLAUDE_SHA256: 5b9c482edaf2426a923bfe0c1aa54f5742c1bbf7c910cadf230574ae3841cad4
+
+jobs:
+  compare:
+    name: Compare Bugs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.upload.outcome == 'success' && format('claude-bugs-{0}', github.run_attempt) || '' }}
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Download the findings
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/result
+
+      - name: Write the older bugs and the issues to the workspace
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+        run: python3 .claude-review/scripts/review/bugs.py prepare "$RUNNER_TEMP/result/review.json" "$RUNNER_TEMP/bugs"
+
+      - name: Install Claude Code
+        if: steps.prepare.outputs.found == 'true'
+        run: bash .claude-review/scripts/review/install.sh
+
+      - name: Compare the bugs with the issues
+        id: compare
+        if: steps.prepare.outputs.found == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 .claude-review/scripts/review/bugs.py compare "$RUNNER_TEMP/bugs" "$RUNNER_TEMP/bugs.json"
+
+      - name: Upload the bugs
+        id: upload
+        if: steps.compare.outputs.found == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: claude-bugs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bugs.json
+          if-no-files-found: error
+          retention-days: 1
+
+  file:
+    name: File Issues
+    needs: compare
+    if: needs.compare.outputs.artifact != ''
+    # The jobs of claude-review.yaml that write the PR body use the same group.
+    concurrency:
+      group: claude-review-body-${{ inputs.pr-number }}
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Download the bugs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.compare.outputs.artifact }}
+          path: ${{ runner.temp }}/result
+
+      - name: File the issues and link them in the PR body
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pr-number }}
+          HEAD_SHA: ${{ inputs.head-sha }}
+        run: python3 .claude-review/scripts/review/issues.py "$RUNNER_TEMP/result/bugs.json"
