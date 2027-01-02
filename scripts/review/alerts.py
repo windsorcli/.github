@@ -12,7 +12,7 @@ the same reason, an error has no detail: GitHub can repeat the text of a fault i
 GitHub copies the alerts of a branch to an open PR from that branch, where everybody can
 read them. See alert_branch() for the branches that are safe.
 
-Each run has its own category, because an upload closes the older alerts of its category.
+Each review has its own category, because an upload closes the older alerts of its category.
 A private repository has no code scanning, and its PR body lists the faults.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT,
@@ -20,6 +20,7 @@ GITHUB_EVENT_PATH.
 """
 
 import base64
+import contextlib
 import gzip
 import hashlib
 import json
@@ -30,7 +31,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
-from github import fail, gh, is_private_repo, pr_number
+from github import GitHubError, fail, gh, is_private_repo, pr_number
 
 TOOL = "Claude review"
 RULE = "older-security-fault"
@@ -84,7 +85,7 @@ def result(fault, number, head_sha):
     place = f"{file}:{line}" if line else file
     text += f"\n\nFound in the review of PR {number}, at {place} of commit {head_sha}."
     key = json.dumps([file, fault["summary"], fault["failure_scenario"]])
-    location = {"artifactLocation": {"uri": quote(file.lstrip("/"))}, "region": {"startLine": line or 1}}
+    location = {"artifactLocation": {"uri": quote(file.lstrip("/")) or "unknown"}, "region": {"startLine": line or 1}}
     return {
         "ruleId": RULE,
         "level": "warning",
@@ -114,20 +115,21 @@ def upload(faults):
     """Sends the faults, and returns whether GitHub processed them.
 
     GitHub accepts a file first and can reject its content later, so it waits for the final
-    state.
+    state. A failed read of the state says nothing about the upload, so it reads again.
     """
     repo, number = os.environ["GH_REPO"], pr_number()
     branch = alert_branch(repo, gh(f"repos/{repo}/pulls/{number}"))
     commit = gh(f"repos/{repo}/git/ref/heads/{quote(branch)}")["object"]["sha"]
-    category = f"claude-review/{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    category = f"claude-review/{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}-{number}"
     document = sarif([result(fault, number, os.environ["HEAD_SHA"]) for fault in faults], category)
     content = base64.b64encode(gzip.compress(json.dumps(document).encode())).decode()
     payload = {"commit_sha": commit, "ref": f"refs/heads/{branch}", "sarif": content}
     sent = gh(f"repos/{repo}/code-scanning/sarifs", "POST", payload)
     for _ in range(POLLS):
-        state = gh(f"repos/{repo}/code-scanning/sarifs/{sent['id']}")["processing_status"]
-        if state != "pending":
-            return state == "complete"
+        with contextlib.suppress(GitHubError):
+            state = gh(f"repos/{repo}/code-scanning/sarifs/{sent['id']}")["processing_status"]
+            if state != "pending":
+                return state == "complete"
         time.sleep(POLL_SECONDS)
     return False
 

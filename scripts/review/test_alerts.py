@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import alerts
+from github import GitHubError
 from fakes import ScriptTest, finding
 
 PR = "repos/o/r/pulls/7"
@@ -62,13 +63,15 @@ class AlertsTest(ScriptTest):
         self.assertEqual(result["locations"][0]["physicalLocation"],
                          {"artifactLocation": {"uri": "main.txt"}, "region": {"startLine": 2}})
 
-    def test_each_run_and_attempt_has_its_own_category(self):
+    def test_each_review_has_its_own_category(self):
+        """One run can review two PRs, with a matrix in the caller."""
         categories = set()
-        for run, attempt in (("55", "1"), ("55", "2"), ("56", "1")):
-            self.env |= {"GITHUB_RUN_ID": run, "GITHUB_RUN_ATTEMPT": attempt}
+        self.answers["GET repos/o/r/pulls/8"] = self.answers[f"GET {PR}"]
+        for run, attempt, number in (("55", "1", "7"), ("55", "2", "7"), ("56", "1", "7"), ("55", "1", "8")):
+            self.env |= {"GITHUB_RUN_ID": run, "GITHUB_RUN_ATTEMPT": attempt, "PR_NUMBER": number}
             self.upload(self.fault)
             categories.add(self.sent()[1]["automationDetails"]["id"])
-        self.assertEqual(categories, {"claude-review/55-1/", "claude-review/55-2/", "claude-review/56-1/"})
+        self.assertEqual(categories, {f"claude-review/{name}/" for name in ("55-1-7", "55-2-7", "56-1-7", "55-1-8")})
 
     def test_two_faults_on_a_line_are_two_alerts(self):
         self.upload(self.fault, self.fault | {"summary": "Another fault."})
@@ -95,7 +98,6 @@ class AlertsTest(ScriptTest):
             "the branch": {"GET repos/o/r/git/ref/heads/main": {"error": "HIDDEN"}},
             "a refused upload": {f"POST {SARIFS}": {"error": "HTTP 403: HIDDEN"}},
             "a wrong answer": {f"POST {SARIFS}": {"body": {"HIDDEN": 1}}},
-            "the state": {f"GET {SARIFS}/s1": {"error": "HIDDEN"}},
             "a rejected file": {f"GET {SARIFS}/s1": {"body": {"processing_status": "failed", "errors": ["HIDDEN"]}}},
         }
         for name, answers in failures.items():
@@ -111,12 +113,15 @@ class AlertsTest(ScriptTest):
         self.assert_failed(self.run_script("alerts.py", self.root / "private.json"))
 
     def test_waits_for_the_final_state(self):
-        for states, printed in ((["pending", "pending", "complete"], alerts.DONE), (["pending"] * 99, alerts.FAILED)):
-            answers = iter([{"processing_status": state} for state in states])
+        for states, printed in ((["pending", "error", "complete"], alerts.DONE), (["pending"] * 99, alerts.FAILED),
+                                (["error"] * 99, alerts.FAILED)):
+            answers = iter(states)
 
             def gh(path, method="GET", payload=None):
                 if path == f"{SARIFS}/s1":
-                    return next(answers)
+                    if (state := next(answers)) == "error":
+                        raise GitHubError("HIDDEN")
+                    return {"processing_status": state}
                 return self.answers[f"{method} {path}"]["body"]
 
             (self.root / "private.json").write_text("[]")
@@ -126,7 +131,8 @@ class AlertsTest(ScriptTest):
                 with self.assertRaises(SystemExit) if printed == alerts.FAILED else contextlib.nullcontext():
                     alerts.main(self.root / "private.json")
             self.assertIn(printed, out.getvalue())
-            self.assertEqual(sleep.call_count, min(states.count("pending"), alerts.POLLS))
+            self.assertNotIn("HIDDEN", out.getvalue())
+            self.assertEqual(sleep.call_count, min(len(states) - states.count("complete"), alerts.POLLS))
 
     def test_a_release_branch_gets_its_own_alerts(self):
         self.set_base("release/v1.2.x")
@@ -177,6 +183,9 @@ class AlertsTest(ScriptTest):
         self.assertEqual(result["locations"][0]["physicalLocation"],
                          {"artifactLocation": {"uri": "a%20dir/x%3Ay%3F%23%C3%A9.txt"}, "region": {"startLine": 1}})
         self.assertTrue(result["message"]["text"].startswith('AB "q"\n::error::x\n\nHow it fails'))
+        self.upload(self.fault | {"file": "/"})
+        (result,) = self.sent()[1]["results"]
+        self.assertEqual(result["locations"][0]["physicalLocation"]["artifactLocation"], {"uri": "unknown"})
 
 
 if __name__ == "__main__":

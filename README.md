@@ -117,7 +117,7 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
 
 - An alert goes to the base branch of the PR when that is the default branch or a `release/` branch. For any other base, it goes to the default branch.
 - GitHub copies the alerts of a branch to an open PR from that branch, where everybody can read them. The review uses the default branch in place of a `release/` branch with an open PR. When the default branch has an open PR too, the upload does not start and the job fails.
-- Each run has its own category, so a later review does not close an alert. A person or a task closes it. Two reviews can find the same fault in other words and open two alerts.
+- Each review has its own category, so a later review does not close an alert. A person or a task closes it. Two reviews can find the same fault in other words and open two alerts.
 - The line in an alert is that of the PR head, and the text names the commit.
 - Each review uploads a result, also when it found no such fault. The run, the log, and the PR body look the same in both cases.
 - When the upload fails, the job fails with a fixed message, and the faults of that review are lost. The PR still gets its review, but the `issues` job does not run. Comment `/review` to try again.
