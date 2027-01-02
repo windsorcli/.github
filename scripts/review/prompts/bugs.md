@@ -10,6 +10,8 @@ Keep a fault only when its text proves all of these:
 
 Leave out a small nit: style, a name, a comment, a missing test, duplicate code, a slow path that nobody notices, or a message that is only unclear. Leave out a fault that the text says can perhaps happen. When you are not sure, leave it out.
 
+When one repair closes two faults of the list, keep only the first one.
+
 Read only `findings.json`. Do not read code, and do not add a fact that the text does not have.
 
 Reply with only a JSON block. Use an empty list when no fault is left:

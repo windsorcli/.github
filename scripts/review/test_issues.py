@@ -96,7 +96,7 @@ class FileTest(ScriptTest):
         self.assertNotIn(row(bug(4)), self.body())
 
     def test_a_second_run_links_the_issue_of_the_first(self):
-        text = f"Text.\n\n{marker('7', bug())}"
+        text = f"Text.\n\n{marker('7', bug())}\n\nA person added this."
         mine, other = {"login": "github-actions[bot]"}, {"login": "stranger"}
         self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": mine}]}
         self.file(bug(2), bug(3), bug(4), bug(5))

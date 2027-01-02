@@ -72,6 +72,14 @@ class PrepareTest(ScriptTest):
         self.assert_nothing(self.prepare(older(), complete=False))
         self.assert_nothing(self.prepare(older(), hold=True))
 
+    def test_fails_on_a_malformed_result(self):
+        for found in ([1], [older(severity="other")]):
+            with self.subTest(found=found):
+                done = self.prepare(*found)
+                self.assertEqual((done.returncode, self.outputs()), (1, {}))
+                self.assertIn("The result of the review is not valid.", done.stdout)
+                self.assertNotIn("Traceback", done.stderr)
+
     def test_one_bug_for_each_line(self):
         self.prepare(older(), older(summary="Again."))
         self.assertEqual(len(self.read("bugs/findings.json")), 1)

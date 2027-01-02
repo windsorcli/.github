@@ -92,7 +92,7 @@ def filed_before(repo, number, bugs):
     found = {}
     for mark in (marker(number, bug) for bug in bugs):
         for issue, text in texts:
-            if text.endswith(mark):
+            if mark in text:
                 found[mark] = issue
     return found
 

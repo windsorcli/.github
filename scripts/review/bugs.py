@@ -192,3 +192,5 @@ if __name__ == "__main__":
         {"prepare": prepare, "compare": compare}[sys.argv[1]](Path(sys.argv[2]), Path(sys.argv[3]))
     except (GitHubError, Incomplete) as error:
         fail(f"No issue is filed, and the PR body keeps the faults. {error}")
+    except (OSError, ValueError, KeyError, TypeError):
+        fail("No issue is filed, and the PR body keeps the faults. The result of the review is not valid.")
