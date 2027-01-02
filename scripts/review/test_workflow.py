@@ -6,7 +6,9 @@ import re
 import unittest
 from pathlib import Path
 
-WORKFLOW = (Path(__file__).parents[2] / ".github" / "workflows" / "claude-review.yaml").read_text()
+WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
+WORKFLOW = (WORKFLOWS / "claude-review.yaml").read_text()
+CALLER = (WORKFLOWS / "claude-code-review.yaml").read_text()
 JOBS = dict(re.findall(r"^  ([a-z-]+):\n((?:(?:    .*)?\n)+)", WORKFLOW[WORKFLOW.index("\njobs:\n") :], re.MULTILINE))
 
 PR_EVENT = {
@@ -154,11 +156,38 @@ class PushTest(unittest.TestCase):
 
 class TrustTest(unittest.TestCase):
     def test_no_job_has_both_the_key_and_a_write_token(self):
-        self.assertEqual(set(JOBS), {"review", "publish", "check-threads", "resolve-threads", "refresh-summary"})
+        jobs = {"review", "publish", "refuse", "check-threads", "resolve-threads", "refresh-summary"}
+        self.assertEqual(set(JOBS), jobs)
         for name, text in JOBS.items():
             with self.subTest(name):
                 self.assertNotEqual("secrets." in text, ": write" in text)
                 self.assertEqual("secrets." in text, "model.py" in text)
+
+    def test_a_job_that_reads_the_pr_has_a_read_only_token(self):
+        for name, text in JOBS.items():
+            with self.subTest(name):
+                granted = re.search(r"^    permissions:\n((?:      .*\n)+)", text, re.MULTILINE)[1].split("\n")[:-1]
+                if "prepare.py" in text or "model.py" in text:
+                    self.assertEqual(granted, ["      contents: read", "      pull-requests: read"])
+        self.assertIn("\npermissions: {}\n", WORKFLOW)
+
+    def test_the_step_with_the_key_has_no_token(self):
+        """The CLI gets the environment of its step."""
+        steps = [step for text in JOBS.values() for step in text.split("      - name: ")[1:]]
+        with_key = [step for step in steps if "secrets." in step]
+        self.assertEqual(len(with_key), 3)
+        for step in with_key:
+            self.assertNotIn("github.token", step)
+            self.assertIn("model.py", step)
+        self.assertNotRegex(WORKFLOW[: WORKFLOW.index("\njobs:\n")], r"github\.token|\$\{\{ secrets\.")
+
+    def test_a_fork_is_refused_by_default(self):
+        self.assertRegex(WORKFLOW, r"allow-forks:\n        description: .*\n        type: boolean\n        default: false\n")
+        self.assertNotIn("allow-forks", CALLER)
+
+    def test_a_refusal_is_written_only_for_a_comment(self):
+        condition = "if: ${{ !cancelled() && github.event_name == 'issue_comment' && needs.review.outputs.refusal != '' }}"
+        self.assertIn(condition, JOBS["refuse"])
 
     def test_each_checkout_is_the_commit_of_the_workflow(self):
         for name, text in JOBS.items():

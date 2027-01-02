@@ -25,11 +25,13 @@ files.
 Sets the outputs pr-number, head-sha, and open-threads. With --push, threads.json
 has only the open threads, and the output refresh is "true" when the PR body has
 the summary of a completed review for another commit. It then stops before the
-fetch when no bot thread is open and refresh is "false".
+fetch when no bot thread is open and refresh is "false". When the script refuses a
+PR, it sets only the output refusal, with the reason for refuse.py.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER. ALLOW_FORKS is "true" to accept a PR from a
-fork. With COMMENTED_AT, the last push to the PR branch must be older than that
-time.
+fork. COMMENTED_AT and COMMENTER are the time and the author of a /review comment.
+The last push to the PR branch must be older than the comment, and for a fork the
+author must have write access to the repository.
 """
 
 import argparse
@@ -41,6 +43,7 @@ import subprocess
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from github import GitHubError, annotate, bot_threads, fail, gh, open_threads, pr_number, pushes, set_output
 from summary import read
@@ -62,14 +65,27 @@ SHARED_TIMEOUT = 60
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
+def refuse(reason):
+    """Stops the review, and gives the reason to refuse.py. The reason is one line, with no text of the PR."""
+    set_output("refusal", reason)
+    fail(reason)
+
+
+def check_commenter(repo, number, login):
+    """Stops when the author of the comment cannot write to the repository. A member of the organization can have no role in it."""
+    access = gh(f"repos/{repo}/collaborators/{quote(login, safe='')}/permission")
+    if access["permission"] not in ("admin", "write"):
+        refuse(f"PR {number} is from a fork. Only a person with write access to this repository can start its review.")
+
+
 def check_push_time(pr, commented_at):
     """Stops when the PR head was pushed after the comment that asks for the review."""
     head = pr["head"]
     last = pushes(head, 1)
     if not last or last[0]["after"] != head["sha"]:
-        fail(f"GitHub does not show when {head['sha']} was pushed. Comment /review again in a minute.")
+        refuse(f"GitHub does not show when {head['sha']} was pushed. Comment /review again in a minute.")
     if datetime.fromisoformat(last[0]["timestamp"]) > datetime.fromisoformat(commented_at):
-        fail(f"{head['sha']} was pushed after the /review comment. Comment /review again to review it.")
+        refuse(f"{head['sha']} was pushed after the /review comment. Comment /review again to review it.")
 
 
 def git_for(directory, work_tree):
@@ -206,7 +222,9 @@ def prepare(workspace, push=False):
     pr = gh(f"repos/{repo}/pulls/{number}")
     head_repo = (pr["head"]["repo"] or {}).get("full_name")
     if head_repo != repo and (os.environ.get("ALLOW_FORKS") != "true" or not head_repo):
-        fail(f"PR {number} is from a fork, and this repository does not review a PR from a fork.")
+        refuse(f"PR {number} is from a fork, and this repository does not review a PR from a fork.")
+    if head_repo != repo and os.environ.get("COMMENTED_AT"):
+        check_commenter(repo, number, os.environ["COMMENTER"])
     head_sha = pr["head"]["sha"]
     if not re.fullmatch(r"[0-9a-f]{40,64}", head_sha):
         fail("GitHub returned no valid head commit.")
