@@ -9,3 +9,5 @@ A file of another repository that is not in `shared/` is one that you cannot see
 The severity of a fault is `pre_existing` when the code before the change has the same fault, also when the change moves the code, copies it, or edits the line.
 
 Add the field `security` to each finding in the JSON block, with the value `true` or `false`. It is `true` for a security fault: one that lets a person do or read something that they have no right to, or that shows a secret. When you are not sure, use `true`. Do not mention a `pre_existing` security fault in the text of another finding.
+
+When `diff.patch` does not change the `file` of a finding, add the field `changed_file`: the path of the file in `diff.patch` whose change causes the fault.

@@ -10,8 +10,8 @@ The first call describes the bugs and leaves out the nits. It does not see the i
 Anyone can write the text of an issue, so the second call, which reads them, can only
 reply with numbers, and compare() accepts only the numbers that it gave to the call.
 
-An error stops the script and no issue is filed. The faults are in the PR body before
-this script starts, so they stay there.
+An error stops the script and no issue is filed. The job summary of the review has the
+faults in each case.
 
 Sets the output found to "true" when prepare wrote a workspace, and when compare wrote
 a result.
@@ -191,6 +191,6 @@ if __name__ == "__main__":
     try:
         {"prepare": prepare, "compare": compare}[sys.argv[1]](Path(sys.argv[2]), Path(sys.argv[3]))
     except (GitHubError, Incomplete) as error:
-        fail(f"No issue is filed, and the PR body keeps the faults. {error}")
+        fail(f"No issue is filed. The job summary of the review has the faults. {error}")
     except (OSError, ValueError, KeyError, TypeError):
-        fail("No issue is filed, and the PR body keeps the faults. The result of the review is not valid.")
+        fail("No issue is filed. The result of the review is not valid.")

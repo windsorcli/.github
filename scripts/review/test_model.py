@@ -62,7 +62,7 @@ class ModelTest(ModelScriptTest):
     def test_reviews_and_summarizes(self):
         done, result = self.run_model()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertEqual(result["findings"], [finding(in_diff=True)])
+        self.assertEqual(result["findings"], [finding(in_diff=True, changed_file="main.txt")])
         self.assertEqual(result["summary"], CALLOUT)
         self.assertEqual((result["complete"], result["hold"]), (True, False))
 
@@ -223,6 +223,36 @@ class ModelTest(ModelScriptTest):
         findings = self.run_model()[1]["findings"]
         self.assertEqual([f["file"] for f in findings], ["main.txt"] * 4 + ["other.txt"])
         self.assertEqual([f["in_diff"] for f in findings], [True, True, False, False, False])
+        self.assertEqual({f["changed_file"] for f in findings}, {"main.txt"})
+
+    def test_names_the_changed_file_that_gets_the_comment(self):
+        """Only a file of the diff can get a comment, so the script checks the reply of the model."""
+        more = "".join(f"diff --git a/{name} b/{name}\nold mode 100644\nnew mode 100755\n" for name in ("b.txt", "c.txt"))
+        (self.workspace / "diff.patch").write_text(PATCH + more)
+        cases = {
+            "the file itself": ({"file": "c.txt", "line": 9, "changed_file": "b.txt"}, "c.txt"),
+            "the cause": ({"file": "other.txt", "changed_file": "head/b.txt"}, "b.txt"),
+            "no cause": ({"file": "other.txt"}, "main.txt"),
+            "a cause that the PR does not change": ({"file": "other.txt", "changed_file": "../x"}, "main.txt"),
+            "a wrong type": ({"file": "other.txt", "changed_file": ["b.txt"]}, "main.txt"),
+        }
+        self.replies["/code-review"] = reply(block([finding(**changes) for changes, _ in cases.values()]))
+        found = self.run_model()[1]["findings"]
+        self.assertEqual([f["changed_file"] for f in found], [expected for _, expected in cases.values()])
+        (self.workspace / "diff.patch").write_text("")
+        self.assertEqual(self.run_model()[1]["findings"][0]["changed_file"], None)
+
+    def test_the_summary_call_gets_no_older_bug(self):
+        """It writes the PR body, which must not have the text of one."""
+        for private in (False, True):
+            with self.subTest(private=private):
+                self.set_event({"repository": {"private": private}})
+                older = finding(severity="pre_existing", summary="An old bug.")
+                self.replies["/code-review"] = reply(block([older, finding()]))
+                _, result = self.run_model()
+                self.assertEqual(len(result["findings"]), 2)
+                (row,) = json.loads((self.workspace / "findings.json").read_text())
+                self.assertEqual((row["number"], row["summary"]), (1, "The new line is wrong."))
 
     def test_a_carriage_return_does_not_end_a_line(self):
         patch = PATCH.replace("+1,2 @@\n one\n", "+1,3 @@\n one\n+10%\r20%\r30%\n")
@@ -238,6 +268,8 @@ class ModelTest(ModelScriptTest):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual([f["summary"] for f in result["findings"]], ["Another fault."])
         self.assertNotIn("PRRT_1", (self.workspace / "earlier.json").read_text())
+        rated = json.loads((self.workspace / "findings.json").read_text())
+        self.assertEqual([f["summary"] for f in rated], ["The new line is wrong.", "Another fault."])
 
     def test_holds_the_findings_when_the_check_for_repeats_fails(self):
         self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])

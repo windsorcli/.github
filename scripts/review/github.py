@@ -20,7 +20,7 @@ query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
   repository(owner:$owner, name:$name) { pullRequest(number:$number) {
     reviewThreads(first:100, after:$cursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { id isResolved path line originalLine
+      nodes { id isResolved path line originalLine subjectType
         comments(first:100) { totalCount nodes { body author { __typename login } } } }
     } } }
 }"""
@@ -86,7 +86,8 @@ def bot_threads(repo, number):
                     "answered": node["comments"]["totalCount"] > len(comments)
                     or not all(is_bot(comment) for comment in comments),
                     "path": node["path"],
-                    "line": node["line"] or node["originalLine"],
+                    # GitHub gives line 1 to a comment on a file.
+                    "line": None if node["subjectType"] == "FILE" else node["line"] or node["originalLine"],
                     "body": comments[0]["body"],
                 }
             )
@@ -118,6 +119,12 @@ def pr_number():
 def set_output(name, value):
     with open(os.environ["GITHUB_OUTPUT"], "a") as file:
         file.write(f"{name}={value}\n")
+
+
+def write_job_summary(title, *rows):
+    """Adds a title and lines to the job summary, which is as public as the repository."""
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
+        file.write(f"**{title}**\n\n" + "".join(f"{row}\n" for row in rows) + "\n")
 
 
 def annotate(message, level="error"):

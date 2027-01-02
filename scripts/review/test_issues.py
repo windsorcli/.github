@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 
 from fakes import CALLOUT, ScriptTest
-from issues import BREAK, MAX_TEXT, MAX_TITLE, clean, marker
-from publish import list_items
+from issues import MAX_TITLE, marker
 from summary import END, render
+from text import BREAK, MAX_ROW, clean
 
 PR = "repos/o/r/pulls/7"
 EARLIER = "GET repos/o/r/issues?creator=github-actions%5Bbot%5D&state=all&per_page=100"
@@ -28,29 +28,28 @@ def bug(line=2, **changes):
     return base | changes
 
 
-def row(item):
-    return list_items("", [item | {"severity": "pre_existing", "failure_scenario": ""}]).splitlines()[-1]
-
-
 class FileTest(ScriptTest):
     def setUp(self):
         super().setUp()
         self.env |= {"HEAD_SHA": SHA, "GITHUB_SERVER_URL": "https://github.example"}
-        self.show(bug(2), bug(3), bug(4), bug(5))
+        self.show()
         self.answers |= {
             f"PATCH {PR}": {"body": {}},
             EARLIER: {"body": []},
             "POST repos/o/r/issues": {"body": {"number": 30}},
         }
 
-    def show(self, *bugs, reviewed=SHA, base="main", head="o/r"):
-        found = "**Faults that were there before this PR**\n\n" + "\n".join(row(item) for item in bugs)
-        body = "The author's text.\n\n" + render(CALLOUT, found, reviewed, reviewed, reviewed) + "\n"
+    def show(self, *issues, reviewed=SHA, base="main", head="o/r"):
+        """Saves the PR, with the links that an earlier run wrote."""
+        body = self.with_links(*issues, reviewed=reviewed)
         self.answers[f"GET {PR}"] = {"body": {
             "body": body,
             "head": {"sha": reviewed, "repo": {"full_name": head}},
             "base": {"ref": base, "repo": {"default_branch": "main"}},
         }}
+
+    def with_links(self, *issues, reviewed=SHA):
+        return f"The author's text.\n\n{render(CALLOUT, reviewed, reviewed, issues)}\n"
 
     def file(self, *bugs):
         (self.root / "bugs.json").write_text(json.dumps({"bugs": bugs}))
@@ -79,20 +78,18 @@ class FileTest(ScriptTest):
             f"\n\n{marker('7', SHA, bug())}",
         }])
 
-    def test_the_link_replaces_the_text_in_the_pr_body(self):
-        before = self.answers[f"GET {PR}"]["body"]["body"]
-        self.file(bug())
-        link = "- [#30](https://github.example/o/r/issues/30): `main.txt:2`: Line 2 gives the wrong text"
-        self.assertEqual(self.body(), before.replace(row(bug()), link))
+    def test_the_pr_body_gets_one_line_with_the_links(self):
+        self.file(bug(2), bug(3, issue=12), bug(4, issue=13, closed=True), bug(5, issue=12))
+        before = self.with_links()
+        line = "Issues for older bugs: #30, #12, #13 (closed)"
+        self.assertEqual(self.body(), before.replace(f"{CALLOUT}\n\n", f"{CALLOUT}\n\n{line}\n\n"))
+        self.assertEqual(len(self.filed()), 1)
 
-    def test_links_an_existing_issue_and_files_nothing(self):
-        self.assertEqual(self.file(bug(issue=12)).returncode, 0)
-        self.assertEqual(self.filed(), [])
-        self.assertIn("- [#12](https://github.example/o/r/issues/12): `main.txt:2`: Line 2", self.body())
-
-    def test_says_that_an_existing_issue_is_closed(self):
-        self.file(bug(issue=12, closed=True))
-        self.assertIn("- [#12](https://github.example/o/r/issues/12) (closed): `main.txt:2`: Line 2", self.body())
+    def test_the_pr_body_gets_no_text_of_a_bug(self):
+        self.answers["POST repos/o/r/issues"] = {"error": "HTTP 403"}
+        self.file(bug(2), bug(3, issue=12))
+        for text in ("main.txt", "wrong", "Line"):
+            self.assertNotIn(text, self.body())
 
     def test_an_issue_of_the_first_run_counts_also_when_the_model_links_it(self):
         mine = {"login": "github-actions[bot]"}
@@ -101,20 +98,13 @@ class FileTest(ScriptTest):
         ]}
         self.file(*[bug(line, issue=20 + line) for line in (2, 3, 4)], bug(5))
         self.assertEqual(self.filed(), [])
-        self.assertIn(row(bug(5)), self.body())
-
-    def test_warns_when_the_pr_body_has_no_text_of_the_bug(self):
-        self.show(bug(3))
-        done = self.file(bug(2))
-        self.assertEqual(done.returncode, 0)
-        self.assertIn("::warning::The PR body does not have the text of the bug of issue 30", done.stdout)
-        self.assertEqual(self.sent("PATCH", PR), [])
+        self.assertEqual(self.body(), self.with_links((22, False), (23, False), (24, False)))
 
     def test_files_at_most_three_issues(self):
-        self.file(bug(2), bug(3), bug(4), bug(5), bug(6, issue=12))
+        done = self.file(bug(2), bug(3), bug(4), bug(5), bug(6, issue=12))
         self.assertEqual(len(self.filed()), 3)
-        self.assertIn(row(bug(5)), self.body())
-        self.assertNotIn(row(bug(4)), self.body())
+        self.assertIn("1 bugs are over the limit of 3 issues. The job summary of the review has them.", done.stdout)
+        self.assertIn("#12", self.body())
 
     def test_a_second_run_links_the_issue_of_the_first(self):
         text = f"Text.\n\n{marker('7', SHA, bug())}\n\nA person added this."
@@ -122,7 +112,7 @@ class FileTest(ScriptTest):
         self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": mine, "state": "open"}]}
         self.file(bug(2), bug(3), bug(4), bug(5))
         self.assertEqual(len(self.filed()), 2)
-        self.assertIn("- [#21]", self.body())
+        self.assertEqual(self.body(), self.with_links((21, False), (30, False)))
         self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": other, "state": "open"},
                                           {"number": 22, "body": None, "user": mine, "state": "open"}]}
         self.file(bug())
@@ -142,7 +132,6 @@ class FileTest(ScriptTest):
 
     def test_a_second_review_of_the_commit_counts_the_issues_of_the_first(self):
         later = [bug(10), bug(20), bug(30)]
-        self.show(*later)
         self.earlier(bug(2), bug(3), bug(4))
         self.assertEqual(self.file(*later).returncode, 0)
         self.assertEqual((self.filed(), self.sent("PATCH", PR)), ([], []))
@@ -152,38 +141,42 @@ class FileTest(ScriptTest):
 
     def test_another_bug_at_the_same_line_gets_its_own_issue(self):
         other = bug(summary="Another fault at this line.")
-        self.show(other)
         self.earlier(bug())
         self.file(other)
         self.assertEqual(len(self.filed()), 1)
-        self.assertIn("- [#30]", self.body())
-        self.assertNotIn("#21", self.body())
+        self.assertEqual(self.body(), self.with_links((30, False)))
 
     def test_says_that_the_issue_of_an_earlier_run_is_closed(self):
         self.earlier(bug(), state="closed")
         self.file(bug())
         self.assertEqual(self.filed(), [])
-        self.assertIn("- [#21](https://github.example/o/r/issues/21) (closed): `main.txt:2`", self.body())
+        self.assertEqual(self.body(), self.with_links((21, True)))
+
+    def test_a_second_run_writes_the_same_line_only_once(self):
+        self.earlier(bug())
+        self.show((21, False))
+        self.assertEqual(self.file(bug()).returncode, 0)
+        self.assertEqual((self.filed(), self.sent("PATCH", PR)), ([], []))
 
     def test_names_the_release_branch(self):
-        self.show(bug(), base="release/v1.0.x")
+        self.show(base="release/v1.0.x")
         self.file(bug())
         self.assertIn("**Branch:** `release/v1.0.x`", self.filed()[0]["body"])
 
     def test_writes_nothing_for_a_fork_or_another_base_or_a_newer_review(self):
         for changes in ({"head": "stranger/r"}, {"base": "feat/x"}, {"reviewed": "d" * 40}):
             with self.subTest(changes):
-                self.show(bug(), **changes)
+                self.show(**changes)
                 self.assertEqual(self.file(bug()).returncode, 0)
                 self.assertEqual({method for method, _, _ in self.log("gh")}, {"GET"})
 
-    def test_a_rejected_issue_keeps_the_bug_in_the_pr_body(self):
+    def test_a_rejected_issue_gets_no_link(self):
         self.answers["POST repos/o/r/issues"] = {"error": "HTTP 403"}
         done = self.file(bug(2), bug(3, issue=12))
         self.assertEqual(done.returncode, 1)
         self.assertIn("HTTP 403", done.stdout)
-        self.assertIn(row(bug(2)), self.body())
-        self.assertIn("- [#12]", self.body())
+        self.assertIn("The job summary of the review has the bug.", done.stdout)
+        self.assertEqual(self.body(), self.with_links((12, False)))
 
     def test_a_failed_read_files_nothing(self):
         for path in (f"GET {PR}", EARLIER):
@@ -208,8 +201,8 @@ class FileTest(ScriptTest):
         answer = self.answers[f"GET {PR}"]["body"]
         answer["body"] = answer["body"].replace("\n", "\r\n")
         self.file(bug())
-        self.assertIn("- [#30]", self.body())
-        self.assertNotIn(row(bug()), self.body())
+        self.assertTrue(self.body().startswith("The author's text.\r\n\r\n"))
+        self.assertIn("#30", self.body())
 
     def test_prints_no_text_of_a_bug(self):
         done = self.file(bug(title="Secret title\n::error::x", trigger="::error::x", result="Secret result", file="a\n::error::b"))
@@ -262,7 +255,7 @@ class CleanTest(unittest.TestCase):
     def test_is_one_line_of_limited_length(self):
         self.assertEqual(clean("a\n::error::b\r\n\n# c\u2028d\x1b[1m", 99), "a ::error::b # c d[1m")
         self.assertEqual(clean("a\u202eb\u200bc", 99), "abc")
-        self.assertEqual(len(clean("x" * 2000, MAX_TEXT)), MAX_TEXT)
+        self.assertEqual(len(clean("x" * (MAX_ROW + 1), MAX_ROW)), MAX_ROW)
         self.assertEqual(len(clean("x" * 2000, MAX_TITLE)), MAX_TITLE)
 
 

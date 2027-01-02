@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Files the older bugs that bugs.py found as issues. No model runs in this job.
 
-It files at most three issues for one commit, and replaces the text of each bug in the PR body with a
-link to its issue. A bug with no issue keeps its text there. It writes nothing when the
-PR body does not have the review of HEAD_SHA, because a newer review files its own bugs.
+It files at most three issues for one commit, and writes one line with their links into the PR
+body. The text of a bug never goes there: publish.py wrote it into the job summary. It writes
+nothing when the PR body does not have the review of HEAD_SHA, because a newer review files its
+own bugs.
 
-The text of a bug comes from a model that read the code of a PR. clean() makes it one
-line of limited length in which GitHub finds no mention, link, reference, or HTML. The
-script prints no text of a bug.
+The text of a bug comes from a model that read the code of a PR, so clean() makes it
+one line with nothing active. The script prints no text of a bug.
 
 Each issue has a hidden marker with two hashes. The first is of the PR and the commit, and
 the limit of three counts the issues that have it. The second is of the place and the summary
@@ -22,45 +22,19 @@ Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, GITHUB_SERVER_URL.
 import hashlib
 import json
 import os
-import re
 import sys
-import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
 from github import GitHubError, annotate, fail, gh, pr_number
-from publish import list_items
-from summary import find, read
+from summary import find, read, render
+from text import clean, place
 
 MAX_ISSUES = 3
 MAX_TITLE = 120
-MAX_TEXT = 800
+MAX_DETAIL = 800
 AUTHOR = "github-actions[bot]"
 REVIEW_MARK = "<!-- claude-code-review:bug {} "
-BREAK = "\u200b"
-# The start of a mention, a reference, an HTML tag or entity, a link, and a bare URL.
-ACTIVE = re.compile(r"@|#(?=\d)|\bGH-(?=\d)|<|&(?=[#\w])|\](?=\\*[(\[:])|:(?=\\*/)|\bwww(?=\\*\.)", re.IGNORECASE)
-# GitHub links a commit SHA of 7 characters or more. A word of digits only stays whole,
-# because it is almost always a number that a person copies.
-COMMIT = re.compile(r"(?<![0-9A-Za-z])(?![0-9]+(?![0-9A-Za-z]))[0-9A-Fa-f]{7,40}(?![0-9A-Za-z])")
-
-
-def clean(text, limit):
-    """Returns the text as one line in which nothing is active on GitHub.
-
-    The break after an active character has no width, so a person reads the same text. GitHub
-    makes nothing active in a code span, so a command there stays ready to copy. That holds only
-    when each backtick stands alone and has no backslash before it. A comment always gets the
-    break, because the scripts look for markers in code spans too.
-    """
-    text = " ".join(text.split())
-    text = "".join(character for character in text if not unicodedata.category(character).startswith("C"))
-    if len(text) > limit:
-        text = text[: limit - 1].rstrip() + "…"
-    parts = [text] if re.search(r"``|\\`", text) else re.split(r"(`[^`]+`)", text)
-    parts[::2] = [ACTIVE.sub(lambda match: match[0] + BREAK, part) for part in parts[::2]]
-    parts[::2] = [COMMIT.sub(lambda match: BREAK.join(re.findall(".{1,6}", match[0])), part) for part in parts[::2]]
-    return "".join(parts).replace("<!--", f"<!{BREAK}--")
 
 
 def bug_branch(pr, repo):
@@ -121,60 +95,38 @@ def filed_before(repo, number, sha, bugs):
     return len(filed), found
 
 
-def place(bug):
-    return f"`{bug['file'].replace('`', '')}:{bug['line']}`"
-
-
 def issue_for(bug, branch, number, mark):
     url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GH_REPO']}"
     sha = os.environ["HEAD_SHA"]
     paragraphs = (
         f"The Claude review of #{number} found this bug in code that is older than the PR. Nobody has confirmed it yet.",
-        f"**Where:** [{place(bug)}]({url}/blob/{sha}/{quote(bug['file'])}#L{bug['line']}) at commit {sha}",
+        f"**Where:** [{clean(place(bug), MAX_DETAIL)}]({url}/blob/{sha}/{quote(bug['file'])}#L{bug['line']}) at commit {sha}",
         f"**Branch:** `{branch}`",
-        f"**Trigger:** {clean(bug['trigger'], MAX_TEXT)}",
-        f"**Wrong result:** {clean(bug['result'], MAX_TEXT)}",
+        f"**Trigger:** {clean(bug['trigger'], MAX_DETAIL)}",
+        f"**Wrong result:** {clean(bug['result'], MAX_DETAIL)}",
         mark,
     )
     return {"title": clean(bug["title"], MAX_TITLE), "body": "\n\n".join(paragraphs), "labels": ["bug"]}
 
 
-def old_row(bug):
-    """Returns the row that publish.py wrote for the bug."""
-    row = list_items("", [bug | {"severity": "pre_existing", "failure_scenario": ""}]).rsplit("\n", 1)[-1]
-    return row.replace("<!--", "<!\u200b--")
-
-
-def new_row(bug, issue, closed):
-    url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GH_REPO']}/issues/{issue}"
-    state = " (closed)" if closed else ""
-    return f"- [#{issue}]({url}){state}: {place(bug)}: {clean(bug['title'], MAX_TITLE)}"
-
-
-def has_review(pr):
+def reviewed_block(pr):
+    """Returns the parts of the block in the PR body, or None when it is not from the review of HEAD_SHA."""
     shown = read(pr["body"])
     if shown and shown["reviewed"] == os.environ["HEAD_SHA"]:
-        return True
+        return shown
     print("The PR body does not have this review, so it stays as it is.")
-    return False
+    return None
 
 
 def link_issues(path, linked):
-    """Replaces the rows of the bugs in the PR body. It reads the body again, because a person can edit it."""
+    """Writes the links into the PR body. It reads the body again, because a person can edit it."""
     pr = gh(path)
-    if not linked or not has_review(pr):
+    if not linked or not (shown := reviewed_block(pr)):
         return
-    body, block = pr["body"], find(pr["body"])
-    lines = block[0].split("\n")
-    for bug, issue, closed in linked:
-        rows = [n for n, line in enumerate(lines) if line.rstrip("\r") == old_row(bug)]
-        if rows:
-            lines[rows[0]] = new_row(bug, issue, closed)
-        else:
-            annotate(f"The PR body does not have the text of the bug of issue {issue}, so it gets no link.", "warning")
-    changed = "\n".join(lines)
-    if changed != block[0]:
-        gh(path, "PATCH", {"body": body[: block.start()] + changed + body[block.end() :]})
+    body, old = pr["body"], find(pr["body"])
+    block = render(shown["callout"], shown["reviewed"], shown["summarized"], linked)
+    if block != old[0]:
+        gh(path, "PATCH", {"body": body[: old.start()] + block + body[old.end() :]})
         print("Wrote the links into the PR body.")
 
 
@@ -183,26 +135,30 @@ def file_issues(bugs):
     path = f"repos/{repo}/pulls/{number}"
     pr = gh(path)
     branch = bug_branch(pr, repo)
-    if not branch or not has_review(pr):
+    if not branch or not reviewed_block(pr):
         return True
     count, before = filed_before(repo, number, sha, bugs)
     # The model can link the issues of an earlier run for this commit, and they still count.
-    left, linked, accepted = MAX_ISSUES - count, [], True
+    left, linked, over, accepted = MAX_ISSUES - count, [], 0, True
     for bug in bugs:
         mark = marker(number, sha, bug)
         issue, closed = (bug["issue"], bug["closed"]) if bug["issue"] else before.get(mark, (None, False))
         if not issue:
             if left <= 0:
+                over += 1
                 continue
             left -= 1
             try:
                 issue = gh(f"repos/{repo}/issues", "POST", issue_for(bug, branch, number, mark))["number"]
                 print(f"Filed issue {issue}.")
             except GitHubError as error:
-                annotate(f"GitHub did not accept an issue. The PR body keeps the bug. {error}")
+                annotate(f"GitHub did not accept an issue. The job summary of the review has the bug. {error}")
                 accepted = False
                 continue
-        linked.append((bug, issue, closed))
+        if (issue, closed) not in linked:
+            linked.append((issue, closed))
+    if over:
+        print(f"{over} bugs are over the limit of {MAX_ISSUES} issues. The job summary of the review has them.")
     link_issues(path, linked)
     return accepted
 
@@ -212,4 +168,4 @@ if __name__ == "__main__":
         sys.exit(0 if file_issues(load(Path(sys.argv[1]))) else 1)
     except (GitHubError, OSError, ValueError, KeyError, TypeError) as error:
         detail = error if isinstance(error, GitHubError) else "The result of the comparison is not valid."
-        fail(f"The PR body keeps the bugs that have no link. {detail}")
+        fail(f"The job summary of the review has the bugs that have no issue. {detail}")

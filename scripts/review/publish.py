@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Posts the result of model.py on the PR. No model runs in this job.
 
-The summary goes into the PR body, between two markers, and replaces the summary
-of the last review. A summary of a newer commit stays, and the findings of this
-review go under it. The body does not change when it has the review of a newer
-commit. Important findings and at most three nits become review comments. The
-summary lists the pre-existing faults, and the findings on a line that the diff
-does not show, because GitHub rejects a comment there. When the model job could
-not check for repeats, only the job summary has the findings. The summary also names
-the shared files that the review did not see.
+The PR body gets the summary, between two markers, in place of the summary of the last
+review. A summary of a newer commit stays, and the body does not change when it has the
+review of a newer commit. When the review did not complete, the body gets a warning.
 
-Fails when the review did not complete, or when GitHub rejects the PR body or the
-comments. The job summary then has what GitHub rejected.
+Each finding that the PR causes is a review comment: all important ones, and at most
+three nits. It is on its line when the diff shows that line. If not, it is a comment on a
+file that the PR changes, because GitHub accepts no other place, and its text names the
+file and the line.
 
-Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY, GITHUB_EVENT_PATH.
+The body never has the text of a finding. The job summary gets the bugs that are older
+than the PR, because issues.py files at most three of them, and runs only in some
+repositories. It also gets the findings that are not posted, with the reason, and the
+shared files that the review did not see.
+
+Fails when the review did not complete, or when GitHub rejects the PR body or a comment.
+
+Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY.
 """
 
 import json
@@ -21,13 +25,12 @@ import os
 import sys
 from pathlib import Path
 
-from findings import SEVERITIES, checked
-from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number
-from summary import NEWER, OLDER, find, is_newer, notice, read, render, wrap
+from findings import checked
+from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number, write_job_summary
+from summary import OLDER, find, is_newer, read, render, wrap
+from text import MAX_ROW, clean, place
 
 MAX_NITS = 3
-# GitHub accepts 65536 characters. The rest is for a longer summary after a push.
-MAX_BODY = 60000
 
 
 def load(path):
@@ -50,43 +53,36 @@ def load(path):
 
 
 def select(findings):
-    """Splits the findings into comments and two lists for the summary. Drops the nits over the limit."""
-    nits = [finding for finding in findings if finding["severity"] == "nit"]
-    dropped = {id(finding) for finding in nits[MAX_NITS:]}
-    if dropped:
-        print(f"Left out {len(dropped)} nits over the limit of {MAX_NITS}.")
-    posted = [f for f in findings if f["severity"] != "pre_existing" and id(f) not in dropped]
-    comments = [finding for finding in posted if finding["in_diff"]]
-    elsewhere = [finding for finding in posted if not finding["in_diff"]]
-    return comments, elsewhere, [finding for finding in findings if finding["severity"] == "pre_existing"]
+    """Splits the findings into the ones to post, the nits over the limit, and the older bugs."""
+    older = [finding for finding in findings if finding["severity"] == "pre_existing"]
+    nits = [finding for finding in findings if finding["severity"] == "nit"][MAX_NITS:]
+    left_out = {id(finding) for finding in older + nits}
+    return [finding for finding in findings if id(finding) not in left_out], nits, older
+
+
+def scenario(finding):
+    """Returns the text that says how the fault fails, or an empty string."""
+    return f"**How it fails:** {finding['failure_scenario']}" if finding["failure_scenario"].strip() else ""
 
 
 def comment_body(finding):
+    """Returns the text of the comment, which names the place when the comment is not on it."""
     label = {"important": "Important", "nit": "Nit"}[finding["severity"]]
-    body = f"**{label}:** {finding['summary'].strip()}"
-    if finding["failure_scenario"].strip():
-        body += f"\n\n**How it fails:** {finding['failure_scenario'].strip()}"
-    return f"{body}\n\n{FINDING}"
+    where = "" if finding["in_diff"] else f"{place(finding)}: "
+    parts = (f"**{label}:** {where}{finding['summary']}", scenario(finding))
+    return "\n\n".join([clean(part, MAX_ROW) for part in parts if part] + [FINDING])
 
 
-def list_items(title, findings, scenarios=("important",)):
-    if not findings:
-        return ""
-    rows = []
-    for finding in findings:
-        place = finding["file"] + (f":{finding['line']}" if finding["line"] else "")
-        row = f"- `{place.replace('`', '')}`: {' '.join(finding['summary'].split())}"
-        if finding["severity"] in scenarios and finding["failure_scenario"].strip():
-            row += f" **How it fails:** {' '.join(finding['failure_scenario'].split())}"
-        rows.append(row)
-    return f"\n\n**{title}**\n\n" + "\n".join(rows)
+def report(title, findings):
+    """Writes the findings into the job summary."""
+    if findings:
+        rows = (f"{place(f)}: {f['summary']} {scenario(f)}" for f in findings)
+        write_job_summary(title, *(f"- {clean(row, MAX_ROW)}" for row in rows))
 
 
-def warning(reason, findings, newer, run_url):
+def warning(run_url):
     """Returns the block of a review that did not complete. A refresh does not change it."""
-    lines = ["> [!WARNING]", "> **Review did not complete**", f"> {' '.join(reason.split())}"]
-    link = f"See the [run]({run_url}). Comment `/review` to start it again."
-    return wrap("\n>\n".join(lines), findings, notice(), NEWER if newer else "", link)
+    return wrap(f"> [!WARNING]\n> The review did not complete. See the [run]({run_url}), then comment `/review` to start it again.")
 
 
 def new_body(body, block):
@@ -98,41 +94,24 @@ def new_body(body, block):
     return f"{rest}\n\n{block}" if rest else block
 
 
-def write_body(path, pr, result, elsewhere, existing, note):
+def write_body(path, pr, result):
     """Writes the block into the PR body, and returns False when the body does not get it."""
-    head_sha, run_url = os.environ["HEAD_SHA"], os.environ["RUN_URL"]
+    head_sha = os.environ["HEAD_SHA"]
     callout, summarized, shown = result["summary"], head_sha, read(pr["body"])
     if shown:
         try:
             if not is_newer(head_sha, shown["reviewed"], pr["head"]):
-                write_job_summary("Findings of a commit that is older than the last review", elsewhere + existing)
                 print("The PR body has the review of a newer commit, so it stays as it is.")
                 return True
             if not is_newer(head_sha, shown["summarized"], pr["head"]):
                 callout, summarized = shown["callout"], shown["summarized"]
         except GitHubError as error:
-            write_job_summary("Findings that are not in the PR body", elsewhere + existing)
             annotate(f"The order of the commits is unknown, so the PR body stays as it is. {error}")
             return False
-
-    def body_with(findings):
-        if result["complete"]:
-            block = render(callout, findings, head_sha, summarized, pr["head"]["sha"])
-        else:
-            block = warning(result["reason"], findings, pr["head"]["sha"] != head_sha, run_url)
-        return new_body(pr["body"], block + "\n")
-
-    lists = list_items("Findings on lines outside the diff", elsewhere)
-    lists += list_items(OLDER, existing)
-    body = body_with((lists + note).strip())
-    if len(body) > MAX_BODY and (elsewhere or existing):
-        write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
-        note += f"\n\nThe [run]({run_url}) has {len(elsewhere + existing)} more findings that did not fit here."
-        body = body_with(note.strip())
+    block = render(callout, head_sha, summarized) if result["complete"] else warning(os.environ["RUN_URL"])
     try:
-        gh(path, "PATCH", {"body": body})
+        gh(path, "PATCH", {"body": new_body(pr["body"], block + "\n")})
     except GitHubError as error:
-        write_job_summary("Findings of the summary that GitHub did not accept", elsewhere + existing)
         annotate(f"GitHub rejected the PR body with the summary. {error}")
         return False
     print("Wrote the summary into the PR body.")
@@ -141,50 +120,70 @@ def write_body(path, pr, result, elsewhere, existing, note):
 
 def publish(result):
     repo, number, head_sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
-    run_url, note = os.environ["RUN_URL"], "".join(f"\n\n{line}" for line in result["missing"].splitlines())
-    if result["hold"] and result["findings"]:
-        write_job_summary("Findings that can repeat an earlier comment", result["findings"])
-        note += f"\n\nThe [run]({run_url}) has {len(result['findings'])} findings that are not posted here."
+    if not result["complete"]:
+        write_job_summary("The review did not complete", clean(result["reason"], MAX_ROW))
+    if result["missing"]:
+        write_job_summary("Shared files that the review did not see", *(f"- {line}" for line in result["missing"].splitlines()))
+    if result["hold"]:
+        report("Findings that are not posted, because they can repeat an earlier comment", result["findings"])
         result["findings"] = []
-    comments, elsewhere, existing = select(result["findings"])
+    posted, nits, older = select(result["findings"])
+    report(f"Nits over the limit of {MAX_NITS}", nits)
+    report(OLDER, older)
 
     # A failed read stops the job before the PATCH, so it cannot replace the author's text.
     try:
         pr = gh(f"repos/{repo}/pulls/{number}")
     except GitHubError:
-        write_job_summary("Findings that are not posted", result["findings"])
+        report("Findings that are not posted", posted)
         raise
-    accepted = write_body(f"repos/{repo}/pulls/{number}", pr, result, elsewhere, existing, note)
+    accepted = write_body(f"repos/{repo}/pulls/{number}", pr, result)
     try:
-        post_comments(repo, number, head_sha, comments)
+        rejected = post_comments(repo, number, head_sha, posted)
     except GitHubError as error:
-        write_job_summary("Findings that are not posted", comments)
-        annotate(f"The comments are not posted. The job summary has them. {error}")
-        accepted = False
+        rejected = posted
+        annotate(error)
+    if rejected:
+        report("Findings that are not posted", rejected)
+        annotate(f"{len(rejected)} findings are not posted. The job summary has them.")
     if not result["complete"]:
         annotate(f"The review did not complete. {result['reason']}")
-    return result["complete"] and accepted
+    return result["complete"] and accepted and not rejected
 
 
 def post_comments(repo, number, head_sha, findings):
-    """Posts the findings, without those that an earlier run of this job posted."""
+    """Posts the findings, without those that an earlier run of this job posted.
+
+    Returns the findings that GitHub did not accept. A review takes only comments on lines,
+    so each comment on a file is its own request.
+    """
     if not findings:
-        return
+        return []
     known = {(thread["path"], thread["body"]) for thread in bot_threads(repo, number)}
-    comments = [
-        {"path": f["file"], "line": f["line"], "side": "RIGHT", "body": comment_body(f)}
-        for f in findings
-        if (f["file"], comment_body(f)) not in known
-    ]
-    if comments:
-        review = {"commit_id": head_sha, "event": "COMMENT", "comments": comments}
-        gh(f"repos/{repo}/pulls/{number}/reviews", "POST", review)
-    print(f"Posted {len(comments)} comments.")
-
-
-def write_job_summary(title, findings):
-    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
-        file.write(list_items(title, findings, SEVERITIES).lstrip() + "\n")
+    new = [f for f in findings if (f["file"] if f["in_diff"] else f["changed_file"], comment_body(f)) not in known]
+    on_line = [finding for finding in new if finding["in_diff"]]
+    rejected = []
+    if on_line:
+        comments = [{"path": f["file"], "line": f["line"], "side": "RIGHT", "body": comment_body(f)} for f in on_line]
+        try:
+            review = {"commit_id": head_sha, "event": "COMMENT", "comments": comments}
+            gh(f"repos/{repo}/pulls/{number}/reviews", "POST", review)
+        except GitHubError as error:
+            annotate(error)
+            rejected += on_line
+    for finding in new:
+        if finding["in_diff"]:
+            continue
+        comment = {"commit_id": head_sha, "path": finding["changed_file"], "subject_type": "file"}
+        try:
+            if not finding["changed_file"]:
+                raise GitHubError("The PR has no file for the comment.")
+            gh(f"repos/{repo}/pulls/{number}/comments", "POST", comment | {"body": comment_body(finding)})
+        except GitHubError as error:
+            annotate(error)
+            rejected.append(finding)
+    print(f"Posted {len(new) - len(rejected)} comments.")
+    return rejected
 
 
 if __name__ == "__main__":

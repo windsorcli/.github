@@ -4,8 +4,8 @@
 #
 # The same rules apply as in claude-review.yaml: the job that runs the model has a
 # read-only token, and the job that writes runs no model and no code of the PR.
-# Only the PR body links to the issues. When a job fails, the body keeps the
-# text that the review wrote.
+# The PR body gets only the links to the issues. The bugs come from the artifact of the
+# review, and its job summary has their text, also when a job here fails.
 
 name: Shared Claude review issues
 
