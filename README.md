@@ -208,7 +208,7 @@ The findings issue is in the calling repository and is titled "Image vulnerabili
 
 ### Parent blueprints
 
-An image is left out when the `dependencies` graph of the BOM reaches it from a parent blueprint, which is an `oci://` source, or from a parent of that parent. An image that the blueprint and a parent both name is left out when the BOM has one component for it, and scanned when the digests differ. Scan each parent too, or no report covers its images. The report and `findings.json` name each parent with its tag and digest and give the number of images left out. A blueprint that adds no image gets a report with no findings. The run fails when the BOM has a parent and no graph entry for it.
+An image is left out when the `dependencies` graph of the BOM reaches it from a parent blueprint, which is an `oci://` source, or from a parent of that parent. An image that the blueprint and a parent both name is left out when the BOM has one component for it, and scanned when the digests differ. No report covers them unless you also scan each parent at that digest. A scan of the parent's `main` can hold other images than the version that the blueprint pins. The report and `findings.json` name each parent with its tag and digest and give the number of images left out. A blueprint that adds no image gets a report with no findings. The run fails when the BOM has a parent and no graph entry for it.
 
 An image that cannot be scanned is listed as not scanned, and the run fails after it writes the reports. A finding does not fail the run.
 

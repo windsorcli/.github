@@ -49,7 +49,7 @@ def render(ref):
     inherited = ref["inherited"]
     if inherited["parents"]:
         lines += ["## Parent blueprints", ""]
-        lines += [f"Images left out because a parent blueprint has them: {inherited['images']}. A scan of the parent covers them.", ""]
+        lines += [f"Images left out because a parent blueprint has them: {inherited['images']}. This report does not cover them. Only a scan of the parent at the digest below does.", ""]
         lines += table(
             ["Parent", "Tag", "Digest", "Images"],
             [[p["name"], p["tag"], p["digest"], p["images"]] for p in inherited["parents"]],

@@ -3,8 +3,9 @@
 
 Writes a report per ref and `findings.json` to the output directory. It scans
 only the images that the blueprint adds, and counts the images of its parent
-blueprints as left out. It keeps the findings out of the log and the job summary. Exits with status 1 when an
-image of a BOM was not scanned, after the report is written.
+blueprints as left out. It keeps the findings out of the log and the job
+summary. Exits with status 1 when an image of a BOM was not scanned, after the
+report is written.
 """
 
 import argparse
@@ -94,6 +95,7 @@ def read_bom(repo, commit, work, args):
     return bom, document
 
 
+# sha256_of returns the SHA-256 hash of a BOM component, or an empty string when it has none.
 def sha256_of(component):
     return next((h["content"] for h in component.get("hashes") or [] if h.get("alg") == "SHA-256"), "")
 
