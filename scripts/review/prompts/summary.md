@@ -32,14 +32,14 @@ Risk level:
 
 The default is no diagram. The complexity of the change decides, not its size.
 
-Add one when the PR adds or changes an algorithm or a flow with at least four steps or parts that depend on each other, and one of these is true:
+Add one when the PR adds or changes several dependent steps in an algorithm or a flow of at least four steps, and one of these is true:
 
-- Branches decide what happens next or what the result is.
+- Branches decide what happens next or the result.
 - Data or control passes through several functions, components, or jobs.
 
 This also applies when the flow is all new, runs behind one flag, or stays in one component.
 
-Add none for a simple change: a dependency bump, docs, a rename, a plain removal, a config value, tests only, a fix inside one function or step, or a flag, check, or field that needs no new flow. If you are unsure, add none.
+Add none for a simple change: a dependency bump, docs, a rename, a plain removal, a config value, tests only, a fix inside one function or step, or a flag, check, or field that needs no new flow. A fix stays simple when it adds a branch or a fallback, but not when it replaces the algorithm. If you are unsure, add none.
 
 Put the diagram at the end of the callout, and start every line with `>`:
 
