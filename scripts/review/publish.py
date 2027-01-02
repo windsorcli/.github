@@ -7,8 +7,8 @@ review go under it. The body does not change when it has the review of a newer
 commit. Important findings and at most three nits become review comments. The
 summary lists the pre-existing faults, and the findings on a line that the diff
 does not show, because GitHub rejects a comment there. When the model job could
-not check for repeats, only the job summary has the findings. The summary also says
-what the review did not see or could not check.
+not check for repeats, only the job summary has the findings. The summary also names
+the shared files that the review did not see.
 
 Fails when the review did not complete, or when GitHub rejects the PR body or the
 comments. The job summary then has what GitHub rejected.

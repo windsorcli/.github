@@ -316,6 +316,7 @@ if prompt.startswith("Find the older faults"):
 
     def test_a_failed_check_drops_each_older_fault(self):
         unmarked = self.secret | {"security": False}
+        (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
         failures = {
             "no block": reply("HIDDEN"),
             "a wrong number": reply(block([3])),
@@ -327,19 +328,22 @@ if prompt.startswith("Find the older faults"):
             with self.subTest(name):
                 self.replies["/code-review"] = reply(block([unmarked, unmarked, self.added]))
                 self.replies["Find the older faults"] = answer
-                done, result = self.run_model()
+                done, result = self.assert_incomplete(UNCHECKED)
                 self.assertEqual(self.summaries(result), ["The PR adds it."])
-                self.assertEqual((result["complete"], result["missing"]), (True, UNCHECKED))
-                self.assertIn(f"::warning::{UNCHECKED}\n", done.stdout)
+                self.assertEqual((result["hold"], result["missing"]), (False, "The review cannot see `v4`."))
                 self.assert_hidden(done, result)
 
-    def test_a_failed_check_keeps_the_note_about_shared_files(self):
-        (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
-        self.replies["Find the older faults"] = reply("No block.")
-        self.assertEqual(self.run_model()[1]["missing"], f"The review cannot see `v4`.\n{UNCHECKED}")
+    def test_the_summary_of_a_public_repository_does_not_say_that_there_is_no_fault(self):
+        text = "Do not write that the review found no fault."
+        for found in ([], [self.secret], [self.added]):
+            self.review(*found)
+            self.assertIn(text, self.log("claude")[-1]["arguments"][1])
+        self.set_event({"repository": {"private": True}})
+        self.review()
+        self.assertNotIn(text, self.log("claude")[-1]["arguments"][1])
 
     def test_the_output_does_not_show_a_dropped_fault(self):
-        """The cost and the time of the call can differ with the number of faults."""
+        """The cost of the call can differ with the number of faults."""
         for check in (reply(block([])), reply("No block.")):
             outputs = set()
             for n, found in enumerate(([], [self.secret], [self.secret] * 3, [self.secret | {"security": False}])):

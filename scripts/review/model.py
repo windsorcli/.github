@@ -3,7 +3,7 @@
 
   review   {"complete", "reason", "summary", "findings", "hold", "missing"} for
            publish.py; "hold" means that the findings can repeat an earlier thread,
-           and "missing" says what the review did not see or could not check
+           and "missing" names the shared files that the review did not see
   threads  the IDs of the threads whose fault is gone, for resolve.py
   summary  {"summary"} of the PR after a push, for refresh.py
 
@@ -35,8 +35,7 @@ CREDENTIAL = re.compile(
 )
 DISCARDED = "The output had a credential pattern, and the workflow discarded it."
 UNCHECKED = (
-    "The check of the faults that were there before this PR failed, so this review lists none of them. "
-    "Comment `/review` to start it again."
+    "The check of the faults that were there before this PR failed, so this review lists none of them."
 )
 NO_KEY = (
     "The secret ANTHROPIC_API_KEY is empty. Add this repository to the access list of the "
@@ -69,7 +68,7 @@ def strings(value):
 def ask(name, prompt, workspace, model, budget, timeout):
     """Runs one `claude -p` call and returns the reply, or raises Incomplete.
 
-    The cost and the time of the security call depend on the faults that it gets, so the log does not show them.
+    The cost of the security call depends on the faults that it gets, so the log shows only how the call ended.
     """
     command = ["claude", "-p", prompt, "--model", model, "--effort", os.environ["EFFORT"]]
     command += ["--restricted", "--setting-sources", "", "--strict-mcp-config"]
@@ -147,24 +146,24 @@ def find(workspace):
 
 
 def without_older_security(findings, workspace):
-    """Returns the findings without the security faults that are older than the PR, and a note when the check failed.
+    """Returns the findings without the security faults that are older than the PR, and whether the check worked.
 
-    The call runs also when it has no fault to check, because the log shows each call. Its file
-    goes away before the next call, which can read the workspace.
+    Without a check, no fault that is older than the PR stays. The call runs also when it has
+    no fault to check, because the log shows each call. Its file goes away before the next
+    call, which can read the workspace.
     """
     older = [f for f in findings if f["severity"] == "pre_existing" and not f["security"]]
-    path, note = workspace / "older.json", ""
+    path, checked_all = workspace / "older.json", True
     write_numbered(path, older, ("file", "line", "summary", "failure_scenario"))
     try:
         missed = numbers("security", workspace, len(older))
         older = [finding for n, finding in enumerate(older, 1) if n not in missed]
     except Incomplete:
-        older, note = [], UNCHECKED
-        annotate(note, "warning")
+        older, checked_all = [], False
     finally:
         path.unlink()
     kept = {id(finding) for finding in older}
-    return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], note
+    return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], checked_all
 
 
 def without_repeats(findings, workspace):
@@ -203,14 +202,15 @@ def review(workspace):
     try:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise Incomplete(NO_KEY)
-        findings = find(workspace)
-        if not is_private_repo():
-            findings, note = without_older_security(findings, workspace)
-            result["missing"] = f"{result['missing']}\n{note}".strip()
+        findings, checked_all, public = find(workspace), True, not is_private_repo()
+        if public:
+            findings, checked_all = without_older_security(findings, workspace)
         result["findings"] = findings
         result["findings"] = without_repeats(result["findings"], workspace)
         result["hold"] = False
-        result["summary"] = summarize(workspace)
+        if not checked_all:
+            raise Incomplete(UNCHECKED)
+        result["summary"] = summarize(workspace, *(["public"] if public else []))
         result["complete"] = True
     except Incomplete as error:
         result["reason"] = str(error)
