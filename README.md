@@ -283,7 +283,7 @@ When a repository makes a release:
 
 1. Replace each commit pin with a CLI release that has what the repository needs, and merge that change.
 2. Publish the release. A patch line from its tag starts with the version.
-3. Put the commit pins back on `main` and on the new patch line.
+3. Put the commit pins back on `main` and on the patch line: the new one after a minor release, or the released one after a patch release.
 
 Before you add the comment:
 
