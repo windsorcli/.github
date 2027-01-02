@@ -287,7 +287,7 @@ When a repository makes a release:
 
 Before you add the comment:
 
-- For a commit pin, make each CI job that runs the CLI on a PR a required check. GitHub auto-merge ignores a check that is not required, so the PR can merge while that job still runs or after it fails.
+- For a commit pin, run each CI job that uses the CLI on PRs to `main` and to `release/**`, and make it a required check on each of those branches. GitHub auto-merge ignores a check that is not required, so the PR can merge while that job still runs or after it fails.
 - A commit pin needs a `windsorcli/action` that contains commit `f4a69b1`, because an older one cannot build from a commit SHA.
 - Remove a `customManagers` entry of the repository that reads the same pin, or Renovate finds it twice.
 - `config:recommended` ignores `**/tests/**`. For a pin in such a folder, set `ignorePaths` without that entry.
