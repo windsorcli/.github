@@ -1,4 +1,8 @@
+import contextlib
+import io
 import json
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -88,6 +92,39 @@ class PublishTest(unittest.TestCase):
         )
         self.run_publish(github, [row()], scanned="o/core")
         self.assertEqual(len(github.issues), 2)
+
+    def old_issue(self, number=7):
+        body = publish.OLD_MARKER + "\n<!-- seen:" + publish.key(publish.merged(data(row())["findings"])[0]) + " -->"
+        return {"number": number, "body": body, "user": {"login": publish.AUTHOR}}
+
+    def test_takes_over_the_old_issue_of_a_repo_that_scans_itself(self):
+        github = FakeGitHub([self.old_issue()])
+        sent = self.run_publish(github, [row()])
+        self.assertEqual(sent.call_count, 0)
+        self.assertEqual([i["number"] for i in github.issues], [7])
+        self.assertTrue(github.issues[0]["body"].startswith(publish.MARKER.format("o/r")))
+
+    def test_leaves_the_old_issue_when_another_repo_is_scanned(self):
+        github = FakeGitHub([self.old_issue()])
+        with mock.patch.object(publish, "gh", github):
+            self.assertIsNone(publish.find_issue("o/r", "o/core"))
+
+    def test_the_case_of_a_repository_name_makes_no_new_issue(self):
+        github = FakeGitHub()
+        self.run_publish(github, [row()], scanned="o/Core")
+        sent = self.run_publish(github, [row()], scanned="o/core")
+        self.assertEqual(sent.call_count, 0)
+        self.assertEqual(len(github.issues), 1)
+
+    def test_dry_run_needs_no_repository(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "findings.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(dict(data(row()), notScanned=[]), handle)
+            output = io.StringIO()
+            with mock.patch.dict(os.environ, clear=True), contextlib.redirect_stdout(output):
+                self.assertEqual(publish.main([path, "--run-url", "u", "--dry-run"]), 0)
+        self.assertIn(publish.MARKER.format("owner/name"), output.getvalue())
 
     def test_the_issue_goes_into_the_calling_repo(self):
         calls = []

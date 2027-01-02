@@ -19,6 +19,8 @@ import sys
 import urllib.request
 
 MARKER = "<!-- image-vulnerability-findings:{} -->"
+# The marker of a repo that scanned itself before the marker named a repo.
+OLD_MARKER = "<!-- image-vulnerability-findings -->"
 SEEN = re.compile(r"<!-- seen:([0-9a-f,]*) -->")
 TITLE = "Image vulnerability findings"
 AUTHOR = "github-actions[bot]"
@@ -205,22 +207,29 @@ def gh(*arguments, payload=None):
 def find_issue(repository, scanned):
     """Return the issue of the calling repo with the findings of the scanned repo.
 
-    Only an issue of the workflow counts.
+    Only an issue of the workflow counts. Repo names ignore case. A repo that
+    scans itself also takes an issue with the old marker, and the next update
+    gives it the new one.
     """
     pages = gh(
         f"repos/{repository}/issues?state=all&creator={AUTHOR.replace('[bot]', '%5Bbot%5D')}&per_page=100",
         "--paginate",
         "--slurp",
     )
-    matches = [
+    issues = [
         issue
         for page in pages
         for issue in page
-        if "pull_request" not in issue
-        and (issue.get("user") or {}).get("login") == AUTHOR
-        and MARKER.format(scanned) in (issue.get("body") or "")
+        if "pull_request" not in issue and (issue.get("user") or {}).get("login") == AUTHOR
     ]
-    return min(matches, key=lambda i: i["number"], default=None)
+    markers = [MARKER.format(scanned)]
+    if scanned.lower() == repository.lower():
+        markers.append(OLD_MARKER)
+    for marker in markers:
+        matches = [i for i in issues if marker.lower() in (i.get("body") or "").lower()]
+        if matches:
+            return min(matches, key=lambda i: i["number"])
+    return None
 
 
 def post(webhook, text):
@@ -284,7 +293,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     with open(args.findings, encoding="utf-8") as handle:
         data = checked(json.load(handle))
-    scanned = check(args.scanned_repository or args.repository, "repository", "--scanned-repository")
+    scanned = args.scanned_repository or args.repository
+    if args.dry_run:
+        # A dry run writes no issue, so it needs no real repo name.
+        scanned = scanned or "owner/name"
+    check(scanned, "repository", "--scanned-repository or --repository")
     if args.dry_run:
         print(render(data, scanned, [], args.run_url))
         return 0
