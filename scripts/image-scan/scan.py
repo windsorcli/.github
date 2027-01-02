@@ -2,8 +2,8 @@
 """Scan the images of each given ref of a blueprint repo with Grype.
 
 Writes a report per ref and `findings.json` to the output directory. It keeps
-the findings out of the log and the job summary. Exits with status 1 when an image of a BOM was not scanned, after the report is
-written.
+the findings out of the log and the job summary. Exits with status 1 when an
+image of a BOM was not scanned, after the report is written.
 """
 
 import argparse
