@@ -26,7 +26,7 @@ Sets the outputs pr-number, head-sha, and open-threads. With --push, threads.jso
 has only the open threads, and the output refresh is "true" when the PR body has
 the summary of a completed review for another commit. It then stops before the
 fetch when no bot thread is open and refresh is "false". When the script refuses a
-PR, it sets only the output refusal, with the reason for refuse.py.
+PR, it sets the output refusal to the reason, for refuse.py, and no head-sha.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER. ALLOW_FORKS is "true" to accept a PR from a
 fork. COMMENTED_AT and COMMENTER are the time and the author of a /review comment.

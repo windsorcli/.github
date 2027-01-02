@@ -94,9 +94,9 @@ class CLITest(ScriptTest):
     def review(self, *calls):
         """Runs the review with the tool calls, and returns the result of each one as (refused, text)."""
         self.server.calls = calls
-        subprocess.run(
+        done = subprocess.run(
             [sys.executable, str(SCRIPTS / "model.py"), "review", str(self.workspace), str(self.root / "result.json")],
-            env=self.env, cwd=self.root, capture_output=True, text=True,
+            env=self.env, cwd=self.root, capture_output=True, text=True, timeout=120,
         )
         results = {}
         for request in self.server.requests:
@@ -104,7 +104,7 @@ class CLITest(ScriptTest):
                 for item in message["content"] if isinstance(message["content"], list) else []:
                     if item["type"] == "tool_result":
                         results[item["tool_use_id"]] = (bool(item.get("is_error")), json.dumps(item["content"]))
-        self.assertEqual(len(results), len(calls), self.server.requests and "a call has no result")
+        self.assertEqual(len(results), len(calls), done.stdout + done.stderr)
         return [results[f"toolu_{n}"] for n in range(len(calls))]
 
     def test_the_model_gets_three_tools_that_read(self):
