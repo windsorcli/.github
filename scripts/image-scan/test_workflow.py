@@ -38,5 +38,34 @@ class GuardTest(unittest.TestCase):
             self.assertIn("::error::", result.stdout)
 
 
+class ScanStepTest(unittest.TestCase):
+    def arguments(self, scanned):
+        """Run the scan step with a python3 that prints its arguments."""
+        with open(WORKFLOW, encoding="utf-8") as handle:
+            step = handle.read().split("\n      - name: Scan the images\n", 1)[1].split("\n\n", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        environment = {
+            **os.environ,
+            **dict.fromkeys(["REFS", "CONTEXT", "ALL_ARTIFACTS"], "x"),
+            "SCANNED_REPOSITORY": scanned,
+            "CALLING_REPOSITORY": "o/caller",
+            "GITHUB_WORKSPACE": "/w",
+            "RUNNER_TEMP": "/t",
+        }
+        fake = 'python3() { printf "%s\\n" "$@"; }\n'
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", fake + script], env=environment, capture_output=True, text=True, check=True
+        )
+        return result.stdout.split("\n")
+
+    def test_another_repository_takes_the_vex_file_of_the_caller(self):
+        arguments = self.arguments("o/core")
+        self.assertEqual(arguments[arguments.index("--vex") + 1], "/w/.caller/security/vex/core.openvex.json")
+
+    def test_the_calling_repository_takes_the_vex_file_of_each_ref(self):
+        for scanned in ("o/caller", "O/Caller"):
+            self.assertNotIn("--vex", self.arguments(scanned))
+
+
 if __name__ == "__main__":
     unittest.main()

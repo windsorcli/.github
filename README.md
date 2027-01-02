@@ -210,7 +210,7 @@ An image that cannot be scanned is listed as not scanned, and the run fails afte
 
 ### OpenVEX
 
-The workflow reads `security/vex.openvex.json` of each ref. An invalid file fails the run. The report lists each finding that a statement removes, and each statement that is older than 6 months.
+For a caller that scans itself, the workflow reads `security/vex.openvex.json` of each ref. For another repository, it reads `security/vex/<repo name>.openvex.json` of the caller at the commit of the run, such as `security/vex/core.openvex.json`, and ignores the files of the scanned repository. Without that file, no statement applies. An invalid file fails the run. The report lists each finding that a statement removes, and each statement that is older than 6 months.
 
 - Name the image with its digest, as `docker.io/openebs/kubectl@sha256:<digest>` or as a `pkg:oci` purl with `repository_url`. The digest is the `SHA-256` hash of the image in the BOM.
 - A `not_affected` statement needs a `justification` and an `impact_statement`.

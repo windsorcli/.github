@@ -82,13 +82,14 @@ def read_bom(repo, commit, work, args):
     if args.all_artifacts == "true":
         command.append("--all")
     bom = run(command, cwd=tree).stdout.encode()
-    path = os.path.join(tree, VEX_PATH)
+    path = args.vex or os.path.join(tree, VEX_PATH)
     document = None
     if os.path.exists(path):
         try:
             document = vex.load(path)
         except vex.InvalidVex as error:
-            raise SystemExit(f"{VEX_PATH} at {commit} is not valid OpenVEX: {error}")
+            name = args.vex or f"{VEX_PATH} at {commit}"
+            raise SystemExit(f"{name} is not valid OpenVEX: {error}")
     return bom, document
 
 
@@ -264,6 +265,11 @@ def main(argv=None):
     parser.add_argument("--refs", required=True, help="Refs of the repo, one per line or comma separated.")
     parser.add_argument("--repo", default=".", help="Path of the blueprint repo, with full history.")
     parser.add_argument("--out", required=True, help="Directory for the reports.")
+    parser.add_argument(
+        "--vex",
+        default="",
+        help="OpenVEX file for every ref, in place of the file of each ref. A missing file means no statement.",
+    )
     parser.add_argument("--context", default="", help="Context for `windsor init`.")
     parser.add_argument("--all-artifacts", choices=["true", "false"], default="true")
     parser.add_argument("--concurrency", type=int, default=4)
