@@ -30,15 +30,16 @@ Risk level:
 
 ## Diagram
 
-The default is no diagram. Add one only when the diff passes all three tests:
+The default is no diagram. The complexity of the change decides, not its size.
 
-1. The PR changes how components, jobs, steps, or data connect: what calls or triggers what, what runs in which order, or where data comes from or goes.
-2. The PR adds, removes, or moves at least three such connections.
-3. A reader must hold those connections in mind together to follow the change.
+Add one when the PR adds or changes several dependent steps in an algorithm or a flow of at least four steps, and one of these is true:
 
-A new release flow across several CI jobs passes all three. So does a startup sequence whose steps move to a new order.
+- Branches decide what happens next or the result.
+- Data or control passes through several functions, components, or jobs.
 
-Never add one for a dependency bump, docs, a rename, a config value, tests only, or a fix inside one function. A large diff does not by itself justify a diagram. A new check, flag, or field on an existing path does not justify one either. If you are unsure, add none.
+This also applies when the flow is all new, runs behind one flag, or stays in one component.
+
+Add none for a simple change: a dependency bump, docs, a rename, a plain removal, a config value, tests only, a fix inside one function or step, or a flag, check, or field that needs no new flow. A fix stays simple when it adds a branch or a fallback, but not when it replaces the algorithm. If you are unsure, add none.
 
 Put the diagram at the end of the callout, and start every line with `>`:
 
