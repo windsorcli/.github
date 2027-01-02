@@ -102,7 +102,7 @@ class StartTest(unittest.TestCase):
 
     def test_a_review_comment(self):
         self.assert_starts(COMMENT_EVENT, "review")
-        for body in ("/review again", "/review\r\nplease", "/review\nplease"):
+        for body in ("/review opus", "/review again", "/review\r\nplease", "/review\nplease"):
             self.assert_starts(changed(COMMENT_EVENT, "comment.body", body), "review")
         for body in ("/reviewers", "/reviewed, thanks", "Please run /review", ""):
             self.assert_starts(changed(COMMENT_EVENT, "comment.body", body))
