@@ -1,22 +1,48 @@
+# Reviews the PRs of this repository, and files the older bugs as issues. It calls
+# the shared workflows by their local path, so a PR that changes the review is
+# reviewed by the changed version. The PR then also runs its own scripts with the
+# key and a write token. That gives nothing new to a person who can push a branch
+# here, and a PR from a fork starts no job.
+
 name: Claude Code Review
 
 on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       pr_number:
-        description: PR to describe
+        description: PR to review
         required: true
         type: string
 
 permissions: {}
 
 jobs:
-  summary:
-    uses: ./.github/workflows/claude-review-summary.yaml
+  review:
+    uses: ./.github/workflows/claude-review.yaml
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
+      security-events: write
     with:
       pr-number: ${{ inputs.pr_number }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  issues:
+    needs: review
+    if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}
+    uses: ./.github/workflows/claude-review-issues.yaml
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    with:
+      artifact: ${{ needs.review.outputs.artifact }}
+      pr-number: ${{ needs.review.outputs.pr-number }}
+      head-sha: ${{ needs.review.outputs.head-sha }}
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
