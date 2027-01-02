@@ -162,7 +162,7 @@ Renovate opens the PR for a new version of the Claude Code CLI and does not merg
 
 ## Image vulnerability scan
 
-`image-vulnerability-scan.yaml` scans the container images of a blueprint with Grype. The caller MUST be a private or internal repository, because its artifacts and issues hold the findings. In any other repository the run fails before the scan, with no report and no issue. The caller can scan itself or another repository that its `github.token` can read, such as a public one. For each ref, it makes the BOM with `windsor show artifacts -o cyclonedx` and pulls each image for `linux/amd64` from its registry. A finding needs action when its severity is Critical or when it is in the CISA KEV catalog. For each image with such a finding, the workflow also scans the newest patch tag of the same minor version and the newest release tag, and reports what each tag removes and adds.
+`image-vulnerability-scan.yaml` scans the container images of a blueprint with Grype. The caller MUST be a private or internal repository, because its artifacts and issues hold the findings. In any other repository the run fails before the scan, with no report and no issue. The caller can scan itself or another repository that its `github.token` can read, such as a public one. For each ref, it makes the BOM with `windsor show artifacts -o cyclonedx` and pulls each image for `linux/amd64` from its registry. It scans only the images that the blueprint adds. A finding needs action when its severity is Critical or when it is in the CISA KEV catalog. For each image with such a finding, the workflow also scans the newest patch tag of the same minor version and the newest release tag, and reports what each tag removes and adds.
 
 This caller, in a private repository, scans `main` of `windsorcli/core` each day:
 
@@ -205,6 +205,10 @@ GitHub checks the permissions of all jobs before a run starts, so the caller giv
 The artifact has one directory for each ref with `vulnerability-report.md`, `vulnerability-report.json.gz` (the Grype output for every image, with every severity), and a copy of the OpenVEX file. The report gives the scan date, the Grype version, the build date of the vulnerability database, and the digest of the BOM. A result is true on the date of the scan only.
 
 The findings issue is in the calling repository and is titled "Image vulnerability findings: `owner/name`", after the scanned repository. A caller that scans several repositories gets one issue for each, and MUST give each call its own `artifact-name` when the calls are in one run. The issue has one row for each image, with the IDs at the limit; the report names the packages. The workflow updates it on each run, so do not edit its text. Slack gets a message only for a finding that the issue has not listed before. Without the Slack secret, the workflow posts nothing, and it posts the findings on the first run that has the secret.
+
+### Parent blueprints
+
+An image is left out when the `dependencies` graph of the BOM reaches it from a parent blueprint, which is an `oci://` source, or from a parent of that parent. An image that the blueprint and a parent both name is left out when the BOM has one component for it, and scanned when the digests differ. Scan each parent too, or no report covers its images. The report and `findings.json` name each parent with its tag and digest and give the number of images left out. A blueprint that adds no image gets a report with no findings. The run fails when the BOM has a parent and no graph entry for it.
 
 An image that cannot be scanned is listed as not scanned, and the run fails after it writes the reports. A finding does not fail the run.
 
