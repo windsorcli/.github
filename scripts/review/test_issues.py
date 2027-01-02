@@ -75,7 +75,7 @@ class FileTest(ScriptTest):
             "\n\n**Branch:** `main`"
             "\n\n**Trigger:** Read line 2."
             "\n\n**Wrong result:** The reader gets the wrong text."
-            f"\n\n{marker('7', bug())}",
+            f"\n\n{marker('7', SHA, bug())}",
         }])
 
     def test_the_link_replaces_the_text_in_the_pr_body(self):
@@ -96,7 +96,7 @@ class FileTest(ScriptTest):
         self.assertNotIn(row(bug(4)), self.body())
 
     def test_a_second_run_links_the_issue_of_the_first(self):
-        text = f"Text.\n\n{marker('7', bug())}\n\nA person added this."
+        text = f"Text.\n\n{marker('7', SHA, bug())}\n\nA person added this."
         mine, other = {"login": "github-actions[bot]"}, {"login": "stranger"}
         self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": mine}]}
         self.file(bug(2), bug(3), bug(4), bug(5))
@@ -106,6 +106,12 @@ class FileTest(ScriptTest):
                                           {"number": 22, "body": None, "user": mine}]}
         self.file(bug())
         self.assertEqual(len(self.filed()), 3)
+
+    def test_the_issue_of_another_commit_is_not_the_same_bug(self):
+        text = marker("7", "d" * 40, bug())
+        self.answers[EARLIER] = {"body": [{"number": 21, "body": text, "user": {"login": "github-actions[bot]"}}]}
+        self.file(bug())
+        self.assertEqual(len(self.filed()), 1)
 
     def test_names_the_release_branch(self):
         self.show(bug(), base="release/v1.0.x")

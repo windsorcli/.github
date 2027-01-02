@@ -9,8 +9,9 @@ The text of a bug comes from a model that read the code of a PR. clean() makes i
 line of limited length in which GitHub finds no mention, link, reference, or HTML. The
 script prints no text of a bug.
 
-Each issue has a hidden marker with the PR and the place, so a second run of this job
-links the issue that the first run filed.
+Each issue has a hidden marker with a hash of the PR, the commit, and the place, so a
+second run of this job links the issue that the first run filed. In a later review, the
+model of bugs.py finds that issue.
 
 Fails when GitHub rejects an issue or the PR body.
 
@@ -80,17 +81,17 @@ def load(path):
     return bugs
 
 
-def marker(number, bug):
-    place = f"{number}\n{bug['file']}\n{bug['line']}"
+def marker(number, sha, bug):
+    place = f"{number}\n{sha}\n{bug['file']}\n{bug['line']}"
     return MARKER.format(hashlib.sha256(place.encode()).hexdigest()[:32])
 
 
-def filed_before(repo, number, bugs):
+def filed_before(repo, number, sha, bugs):
     """Returns the issue of each bug that an earlier run of this job filed, by the marker."""
     issues = gh(f"repos/{repo}/issues?creator={quote(AUTHOR)}&state=all&per_page=100")
     texts = [(issue["number"], issue["body"] or "") for issue in issues if issue["user"]["login"] == AUTHOR]
     found = {}
-    for mark in (marker(number, bug) for bug in bugs):
+    for mark in (marker(number, sha, bug) for bug in bugs):
         for issue, text in texts:
             if mark in text:
                 found[mark] = issue
@@ -152,18 +153,18 @@ def link_issues(path, linked):
 
 
 def file_issues(bugs):
-    repo, number = os.environ["GH_REPO"], pr_number()
+    repo, number, sha = os.environ["GH_REPO"], pr_number(), os.environ["HEAD_SHA"]
     path = f"repos/{repo}/pulls/{number}"
     pr = gh(path)
     branch = bug_branch(pr, repo)
     if not branch or not has_review(pr):
         return True
-    before = filed_before(repo, number, bugs)
+    before = filed_before(repo, number, sha, bugs)
     # The issues of an earlier run of this job count, so a run that starts again files no more than one run.
-    left = MAX_ISSUES - sum(not bug["issue"] and marker(number, bug) in before for bug in bugs)
+    left = MAX_ISSUES - sum(not bug["issue"] and marker(number, sha, bug) in before for bug in bugs)
     linked, accepted = [], True
     for bug in bugs:
-        mark = marker(number, bug)
+        mark = marker(number, sha, bug)
         issue = bug["issue"] or before.get(mark)
         if not issue:
             if left <= 0:
