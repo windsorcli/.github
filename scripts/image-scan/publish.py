@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Create or update the findings issue, and post new findings to Slack.
 
+The issue is in the calling repo. Its title and its hidden marker name the
+scanned repo, so that one calling repo can hold an issue for each repo that it
+scans.
+
 Reads `findings.json` from the scan job and treats it as untrusted data. It
 checks each value, and passes values to `gh` and Slack only as JSON.
 """
@@ -14,7 +18,9 @@ import subprocess
 import sys
 import urllib.request
 
-MARKER = "<!-- image-vulnerability-findings -->"
+MARKER = "<!-- image-vulnerability-findings:{} -->"
+# The marker of a repo that scanned itself before the marker named a repo.
+OLD_MARKER = "<!-- image-vulnerability-findings -->"
 SEEN = re.compile(r"<!-- seen:([0-9a-f,]*) -->")
 TITLE = "Image vulnerability findings"
 AUTHOR = "github-actions[bot]"
@@ -32,6 +38,7 @@ PATTERNS = {
     "ref": r"[A-Za-z0-9][A-Za-z0-9._/+-]{0,200}",
     "date": r"[0-9T:.Z+-]{0,40}",
     "version": r"[A-Za-z0-9._+-]{0,40}",
+    "repository": r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}",
 }
 SEVERITIES = {"Critical", "High", "Medium", "Low", "Negligible", "Unknown"}
 
@@ -40,9 +47,9 @@ class BadInput(ValueError):
     pass
 
 
-def check(value, kind):
+def check(value, kind, source="findings.json"):
     if not isinstance(value, str) or not re.fullmatch(PATTERNS[kind], value):
-        raise BadInput(f"findings.json has a value that is not a valid {kind}")
+        raise BadInput(f"{source} has a value that is not a valid {kind}")
     return value
 
 
@@ -137,15 +144,16 @@ def seen_keys(body):
     return [k for k in match.group(1).split(",") if k] if match else []
 
 
-def render(data, seen, run_url):
+def render(data, scanned, seen, run_url):
     """Return the issue body, with the findings that a newer tag removes first."""
     findings = merged(data["findings"])
     head = [
-        MARKER,
+        MARKER.format(scanned),
         f"<!-- seen:{','.join(seen[-SEEN_LIMIT:])} -->",
         "Findings that need action in the container images: severity Critical, or in the CISA KEV catalog.",
         "Findings with a newer tag that removes them come first. A scan result is true on the date of the scan only.",
         "",
+        f"- Repository: `{scanned}`",
         f"- Scan date: {data['scanDate']}",
         f"- Refs: {', '.join(f'`{r}`' for r in data['refs'])}",
         f"- Grype {data['grypeVersion']}, database built {data['dbBuilt']}",
@@ -169,11 +177,11 @@ def render(data, seen, run_url):
     return body
 
 
-def slack_text(rows, repository, issue_url):
+def slack_text(rows, scanned, issue_url):
     def escape(text):
         return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-    lines = [f"{repository}: {len(rows)} new image vulnerability findings."]
+    lines = [f"{scanned}: {len(rows)} new image vulnerability findings."]
     for row in sorted(rows, key=order)[:SLACK_ROWS]:
         severity = "Critical" if row["critical"] else "below Critical"
         removes = f"removed by tag {', '.join(row['removedBy'])}" if row["removedBy"] else "no newer tag removes it"
@@ -196,22 +204,32 @@ def gh(*arguments, payload=None):
     return json.loads(result.stdout) if result.stdout.strip() else None
 
 
-def find_issue(repository):
-    """Return the findings issue of the repo. Only an issue of the workflow counts."""
+def find_issue(repository, scanned):
+    """Return the issue of the calling repo with the findings of the scanned repo.
+
+    Only an issue of the workflow counts. Repo names ignore case. A repo that
+    scans itself also takes an issue with the old marker, and the next update
+    gives it the new one.
+    """
     pages = gh(
         f"repos/{repository}/issues?state=all&creator={AUTHOR.replace('[bot]', '%5Bbot%5D')}&per_page=100",
         "--paginate",
         "--slurp",
     )
-    matches = [
+    issues = [
         issue
         for page in pages
         for issue in page
-        if "pull_request" not in issue
-        and (issue.get("user") or {}).get("login") == AUTHOR
-        and MARKER in (issue.get("body") or "")
+        if "pull_request" not in issue and (issue.get("user") or {}).get("login") == AUTHOR
     ]
-    return min(matches, key=lambda i: i["number"], default=None)
+    markers = [MARKER.format(scanned)]
+    if scanned.lower() == repository.lower():
+        markers.append(OLD_MARKER)
+    for marker in markers:
+        matches = [i for i in issues if marker.lower() in (i.get("body") or "").lower()]
+        if matches:
+            return min(matches, key=lambda i: i["number"])
+    return None
 
 
 def post(webhook, text):
@@ -222,8 +240,8 @@ def post(webhook, text):
         pass
 
 
-def publish(data, repository, run_url, webhook):
-    issue = find_issue(repository)
+def publish(data, repository, scanned, run_url, webhook):
+    issue = find_issue(repository, scanned)
     rows = merged(data["findings"])
     if not issue and not rows:
         print("No finding is at the limit and there is no issue.")
@@ -237,7 +255,7 @@ def publish(data, repository, run_url, webhook):
     current = list(dict.fromkeys(key(row) for row in rows))
     recorded = [k for k in seen if k not in set(current)] + current if webhook else seen
 
-    content = {"title": TITLE, "body": render(data, recorded, run_url)}
+    content = {"title": f"{TITLE}: {scanned}", "body": render(data, scanned, recorded, run_url)}
     if issue:
         if rows:
             content["state"] = "open"
@@ -250,13 +268,13 @@ def publish(data, repository, run_url, webhook):
         print("No Slack webhook is set, so nothing is posted to Slack.")
     elif new:
         try:
-            post(webhook, slack_text(new, repository, issue["html_url"]))
+            post(webhook, slack_text(new, scanned, issue["html_url"]))
         except Exception as error:
             gh(
                 f"repos/{repository}/issues/{int(issue['number'])}",
                 "-X",
                 "PATCH",
-                payload={"body": render(data, seen, run_url)},
+                payload={"body": render(data, scanned, seen, run_url)},
             )
             # The webhook URL is a secret and must not reach the log.
             raise SystemExit(f"Slack did not accept the message: {type(error).__name__}")
@@ -266,16 +284,24 @@ def publish(data, repository, run_url, webhook):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("findings", help="Path of findings.json.")
-    parser.add_argument("--repository", default=os.environ.get("GITHUB_REPOSITORY"))
+    parser.add_argument(
+        "--repository", default=os.environ.get("GITHUB_REPOSITORY"), help="Calling repo, which holds the issue."
+    )
+    parser.add_argument("--scanned-repository", help="Repo that was scanned. The default is the calling repo.")
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--dry-run", action="store_true", help="Print the issue body and change nothing.")
     args = parser.parse_args(argv)
     with open(args.findings, encoding="utf-8") as handle:
         data = checked(json.load(handle))
+    scanned = args.scanned_repository or args.repository
     if args.dry_run:
-        print(render(data, [], args.run_url))
+        # A dry run writes no issue, so it needs no real repo name.
+        scanned = scanned or "owner/name"
+    check(scanned, "repository", "--scanned-repository or --repository")
+    if args.dry_run:
+        print(render(data, scanned, [], args.run_url))
         return 0
-    publish(data, args.repository, args.run_url, os.environ.get("WEBHOOK_URL", ""))
+    publish(data, args.repository, scanned, args.run_url, os.environ.get("WEBHOOK_URL", ""))
     return 0
 
 

@@ -1,4 +1,9 @@
+import argparse
+import json
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import publish
 import report
@@ -57,6 +62,28 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(
             [i["image"] for i in scan.bom_images(bom)], ["docker.io/x/y:1.0@sha256:ab", "q.io/z:2.0"]
         )
+
+    def test_a_given_vex_file_replaces_the_file_of_the_ref(self):
+        document = {
+            "@context": "https://openvex.dev/ns/v0.2.0",
+            "@id": "ref",
+            "author": "a",
+            "version": 1,
+            "timestamp": "2026-01-01T00:00:00Z",
+            "statements": [],
+        }
+        with tempfile.TemporaryDirectory() as work:
+            own = os.path.join(work, "tree-abc", scan.VEX_PATH)
+            given = os.path.join(work, "given.openvex.json")
+            os.makedirs(os.path.dirname(own))
+            for path, name in ((own, "ref"), (given, "given")):
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump(dict(document, **{"@id": name}), handle)
+            for vex_path, expected in (("", "ref"), (given, "given"), (given + ".missing", None)):
+                args = argparse.Namespace(context="", all_artifacts="true", vex=vex_path)
+                with mock.patch.object(scan, "run", return_value=mock.Mock(stdout="{}")):
+                    found = scan.read_bom("repo", "abc", work, args)[1]
+                self.assertEqual(found and found["@id"], expected, vex_path)
 
     def test_severity_totals_of_each_ref(self):
         failed = {"image": "q.io/z:1", "name": "q.io/z", "tag": "1", "error": "denied"}
