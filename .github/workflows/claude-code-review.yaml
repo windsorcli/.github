@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      security-events: write
     with:
       pr-number: ${{ inputs.pr_number }}
     secrets:

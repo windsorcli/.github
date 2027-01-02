@@ -44,7 +44,8 @@ class ModelScriptTest(ScriptTest):
         (self.workspace / "threads.json").write_text(json.dumps(threads))
 
     def run_model(self, mode="review"):
-        done = self.run_script("model.py", mode, self.workspace, self.root / "result.json")
+        private = [self.root / "private.json"] if mode == "review" else []
+        done = self.run_script("model.py", mode, self.workspace, self.root / "result.json", *private)
         return done, json.loads((self.root / "result.json").read_text())
 
     def assert_incomplete(self, reason):
@@ -295,7 +296,7 @@ class ModelTest(ModelScriptTest):
 
 
 class OlderSecurityTest(ModelScriptTest):
-    """A security fault that is older than the PR stays out of the result and the log of a public repository."""
+    """A security fault that is older than the PR goes only to the file for alerts.py in a public repository."""
 
     def setUp(self):
         super().setUp()
@@ -311,34 +312,40 @@ class OlderSecurityTest(ModelScriptTest):
     def summaries(self, result):
         return [f["summary"] for f in result["findings"]]
 
+    def private(self):
+        return [f["summary"] for f in json.loads((self.root / "private.json").read_text())]
+
     def assert_hidden(self, done, result):
         """Looks also at the workspace, because the later calls can read it."""
         seen = [done.stdout, done.stderr, json.dumps(result)]
         seen += [path.read_text() for path in self.workspace.rglob("*") if path.is_file()]
-        seen += [json.dumps(self.log("claude")), json.dumps(self.outputs())]
+        seen += [json.dumps(self.log("claude")), json.dumps(self.outputs()), (self.root / "job-summary").read_text()]
         self.assertNotIn("HIDDEN", "".join(seen))
 
-    def test_drops_a_marked_fault_and_keeps_the_others(self):
+    def test_splits_off_a_marked_fault_and_keeps_the_others(self):
         done, result = self.review(self.secret, self.fault, self.added)
         self.assertEqual(self.summaries(result), ["An old fault.", "The PR adds it."])
         self.assertEqual((done.returncode, result["complete"], result["missing"]), (0, True, ""))
         self.assertEqual([f["security"] for f in result["findings"]], [False, True])
+        self.assertEqual(self.private(), ["HIDDEN-1"])
         self.assert_hidden(done, result)
 
     def test_a_fault_without_a_valid_mark_is_a_security_fault(self):
         for mark in (None, "false", 0):
             with self.subTest(mark=mark):
                 done, result = self.review(self.secret | {"security": mark})
-                self.assertEqual(result["findings"], [])
+                self.assertEqual((result["findings"], self.private()), ([], ["HIDDEN-1"]))
                 self.assert_hidden(done, result)
         by_category = self.secret | {"security": False, "category": "security"}
         self.assertEqual(self.review(by_category)[1]["findings"], [])
         del self.secret["security"]
         self.assertEqual(self.review(self.secret)[1]["findings"], [])
 
-    def test_drops_a_fault_that_the_check_finds(self):
+    def test_splits_off_a_fault_that_the_check_finds(self):
         done, result = self.review(self.added, self.fault, self.secret | {"security": False}, missed=[2])
         self.assertEqual(self.summaries(result), ["The PR adds it.", "An old fault."])
+        self.assertEqual(self.private(), ["HIDDEN-1"])
+        self.assertFalse(json.loads((self.root / "private.json").read_text())[0]["unclear"])
         self.assert_hidden(done, result)
 
     def test_the_check_gets_only_the_older_faults_without_a_mark(self):
@@ -351,7 +358,7 @@ if prompt.startswith("Find the older faults"):
         self.assertEqual((row["number"], row["summary"]), (1, "An old fault."))
         self.assertFalse((self.workspace / "older.json").exists())
 
-    def test_a_failed_check_drops_each_older_fault(self):
+    def test_a_failed_check_makes_each_older_fault_private(self):
         unmarked = self.secret | {"security": False}
         (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
         failures = {
@@ -363,10 +370,13 @@ if prompt.startswith("Find the older faults"):
         }
         for name, answer in failures.items():
             with self.subTest(name):
-                self.replies["/code-review"] = reply(block([unmarked, unmarked, self.added]))
+                self.replies["/code-review"] = reply(block([unmarked, unmarked, self.secret, self.added]))
                 self.replies["Find the older faults"] = answer
                 done, result = self.assert_incomplete(UNCHECKED)
                 self.assertEqual(self.summaries(result), ["The PR adds it."])
+                self.assertEqual(self.private(), ["HIDDEN-1", "HIDDEN-1", "HIDDEN-1"])
+                private = json.loads((self.root / "private.json").read_text())
+                self.assertEqual([f["unclear"] for f in private], [True, True, False])
                 self.assertEqual((result["hold"], result["missing"]), (False, "The review cannot see `v4`."))
                 self.assert_hidden(done, result)
 
@@ -379,7 +389,7 @@ if prompt.startswith("Find the older faults"):
         self.review()
         self.assertNotIn(text, self.log("claude")[-1]["arguments"][1])
 
-    def test_the_output_does_not_show_a_dropped_fault(self):
+    def test_the_output_does_not_show_a_private_fault(self):
         """The cost of the call can differ with the number of faults."""
         for check in (reply(block([])), reply("No block.")):
             outputs = set()
@@ -398,17 +408,35 @@ if prompt.startswith("Find the older faults"):
         self.replies["Find the new"] = reply("No block.")
         done, result = self.review(self.secret, self.fault)
         self.assertEqual((self.summaries(result), result["hold"]), (["An old fault."], True))
+        self.assertEqual(self.private(), ["HIDDEN-1"])
         self.assert_hidden(done, result)
         self.write_threads([])
         self.replies["Write the summary"] = reply("No callout.")
         done, result = self.review(self.secret, self.fault)
         self.assertEqual((self.summaries(result), result["complete"]), (["An old fault."], False))
+        self.assertEqual(self.private(), ["HIDDEN-1"])
+        self.assert_hidden(done, result)
+
+    def test_hides_a_credential_in_a_private_fault(self):
+        for secret in (TOKEN, "key-for-the-test"):
+            with self.subTest(secret):
+                fault = self.secret | {"summary": f"HIDDEN {secret}", "failure_scenario": secret, "file": secret}
+                done, result = self.review(fault, self.fault)
+                self.assertEqual((done.returncode, self.summaries(result)), (0, ["An old fault."]))
+                self.assertEqual(self.private(), ["HIDDEN [credential]"])
+                self.assertNotIn(secret, (self.root / "private.json").read_text())
+                self.assert_hidden(done, result)
+
+    def test_a_review_without_a_result_has_an_empty_private_file(self):
+        self.replies["/code-review"] = reply("HIDDEN")
+        done, result = self.assert_incomplete("no valid JSON block")
+        self.assertEqual(self.private(), [])
         self.assert_hidden(done, result)
 
     def test_a_private_repository_keeps_each_fault(self):
         self.set_event({"repository": {"private": True}})
         _, result = self.review(self.secret, self.fault)
-        self.assertEqual(self.summaries(result), ["HIDDEN-1", "An old fault."])
+        self.assertEqual((self.summaries(result), self.private()), (["HIDDEN-1", "An old fault."], []))
         self.assertEqual(len(self.log("claude")), 2)
 
     def test_an_unknown_repository_is_public(self):

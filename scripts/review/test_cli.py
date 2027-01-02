@@ -102,7 +102,8 @@ class CLITest(ScriptTest):
         """
         self.server.calls = calls
         done = subprocess.run(
-            [sys.executable, str(SCRIPTS / "model.py"), "review", str(self.workspace), str(self.root / "result.json")],
+            [sys.executable, str(SCRIPTS / "model.py"), "review", str(self.workspace), str(self.root / "result.json"),
+             str(self.root / "private.json")],
             env=self.env, cwd=self.root, capture_output=True, text=True, timeout=120,
         )
         results = {}
