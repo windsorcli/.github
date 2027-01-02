@@ -249,7 +249,7 @@ Extend the preset at a release tag:
 
 Renovate applies the preset rules first and the `packageRules` of the repository after them, so a repository rule can undo a preset rule. A repository rule that sets `enabled: true` for minor updates MUST NOT match `release/**` branches. A repository rule that sets `pinDigests: true` for the `github-actions` manager also pins `uses-with` inputs, so the repository MUST set `pinDigests: false` for that `depType` after it.
 
-A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository. The preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. A maintainer backports a major update of this repository.
+A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository and [each Windsor CLI release](#windsor-cli-pin). The preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. A maintainer backports a major update of this repository.
 
 ### Windsor CLI pin
 
@@ -275,7 +275,7 @@ A commit pin follows `windsorcli/cli` `main`. Renovate opens or updates one PR f
 
 The repository MUST allow auto-merge, or the commit PR can stay open while `cli` `main` moves.
 
-A version pin follows the CLI releases and takes patch updates only on `release/**`, where a commit pin does not move.
+A version pin follows the CLI releases. On `release/**`, one PR moves it to the latest release, minor and major included, because a patch line always works with the latest CLI. A commit pin does not move there. A `packageRules` entry of the repository that sets `separateMajorMinor: true` on `release/**` MUST NOT match the `windsor-cli-pin` `depType`, or Renovate opens more than one PR.
 
 When a repository makes a release:
 
