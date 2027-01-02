@@ -93,7 +93,7 @@ Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into t
 ```yaml
 jobs:
   review:
-    uses: windsorcli/.github/.github/workflows/claude-review.yaml@<full commit SHA> # v2.x.0
+    uses: windsorcli/.github/.github/workflows/claude-review.yaml@<full commit SHA> # v3.x.0
 ```
 
 | Event | Result |
@@ -145,7 +145,7 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
   issues:
     needs: review
     if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}
-    uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v2.x.0
+    uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v3.x.0
     permissions:
       contents: read
       issues: write
