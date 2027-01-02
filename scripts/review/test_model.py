@@ -326,6 +326,13 @@ class ModelTest(ModelScriptTest):
         del self.env["ANTHROPIC_API_KEY"]
         self.assertIn("The secret ANTHROPIC_API_KEY is empty.", self.run_model("summary")[0].stdout)
 
+    def test_describes_a_pr_that_no_review_reads(self):
+        done, result = self.run_model("description")
+        self.assertEqual((done.returncode, result), (0, {"summary": CALLOUT}))
+        (call,) = self.log("claude")
+        self.assertIn("No review reads this pull request", call["arguments"][1])
+        self.assertEqual(json.loads((self.workspace / "findings.json").read_text()), [])
+
 
 class OlderSecurityTest(ModelScriptTest):
     """A security fault that is older than the PR goes only to the file for alerts.py in a public repository."""

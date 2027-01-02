@@ -15,6 +15,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
 | `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write`, `security-events: write` | | `ANTHROPIC_API_KEY` |
+| `claude-review-summary.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: read`, `pull-requests: write` | | `ANTHROPIC_API_KEY` |
 | `claude-review-issues.yaml` | A job after `claude-review.yaml` in the same caller | `contents: read`, `issues: write`, `pull-requests: write` | `ANTHROPIC_API_KEY` | |
 | `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 
@@ -92,7 +93,7 @@ Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into t
 ```yaml
 jobs:
   review:
-    uses: windsorcli/.github/.github/workflows/claude-review.yaml@<full commit SHA> # v2.x.0
+    uses: windsorcli/.github/.github/workflows/claude-review.yaml@<full commit SHA> # v3.x.0
 ```
 
 | Event | Result |
@@ -144,7 +145,7 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
   issues:
     needs: review
     if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}
-    uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v2.x.0
+    uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v3.x.0
     permissions:
       contents: read
       issues: write
@@ -174,6 +175,49 @@ A bug gets an issue only when the review gives its file, its line, the trigger, 
 - The `issues` job files nothing when the review did not complete. It still files the bugs when GitHub rejects a comment of the review. The job summary of the review has the text of each older bug, also when the `issues` job fails.
 
 The comparison reads at most 500 issues of each state. With more, the job fails and opens no issue.
+
+### Description without a review
+
+`claude-review-summary.yaml` writes the summary into the PR body and reviews nothing. It posts no comment, uploads nothing to code scanning, and files no issue. A repository calls this workflow or `claude-review.yaml`, not both. One that wants only the description has this caller, as `.github/workflows/claude-code-review.yaml`:
+
+```yaml
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR to describe
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  summary:
+    uses: windsorcli/.github/.github/workflows/claude-review-summary.yaml@<full commit SHA> # v3.x.0
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      pr-number: ${{ inputs.pr_number }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+| Event | Result |
+|---|---|
+| PR opened, marked ready, or pushed to | The summary of the new commit. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
+| Comment that starts with the word `/review` | The summary again, when an owner, a member, or a collaborator writes the comment. A PR from a fork fails the job. |
+| `workflow_dispatch` with a PR number | The summary. |
+
+The summary has the callout, the risk level, and the diagram rule of a review, and the text of the author stays. The model is Sonnet 5.6 with a budget of $1 for each run. The job that runs the model cannot write, and the job that writes runs no model. When a run fails, the body keeps what it had, and `/review` starts another run. A newer run of a PR cancels the older one, so the caller MUST NOT set a concurrency group.
+
+It is a workflow of its own and not an input of `claude-review.yaml`, because GitHub does not start a caller that gives fewer permissions than any job of the called workflow asks for, also a job that it would skip.
 
 ### New CLI version
 

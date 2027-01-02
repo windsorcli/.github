@@ -8,7 +8,7 @@
     {
       "description": "Moves the pinned scan tools and the Claude Code CLI with their digests",
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/(claude-review|claude-review-issues|image-vulnerability-scan)\\.yaml$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/(claude-review|claude-review-issues|claude-review-summary|image-vulnerability-scan)\\.yaml$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*\\w+_VERSION: (?<currentValue>\\S+)\\n\\s*\\w+_SHA256: (?<currentDigest>[a-f0-9]{64})"
       ]

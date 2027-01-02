@@ -57,6 +57,15 @@ def find(body):
     return matches[-1] if matches else None
 
 
+def new_body(body, block):
+    """Puts the block at the end of the body, in place of the old one."""
+    body = body or ""
+    if old := find(body):
+        body = body[: old.start()] + body[old.end() :].lstrip()
+    rest = body.rstrip()
+    return f"{rest}\n\n{block}" if rest else block
+
+
 def read(body):
     """Returns the parts of the block, or None when it is not from a completed review.
 

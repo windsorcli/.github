@@ -70,6 +70,22 @@ class PrepareTest(ScriptTest):
         self.assertEqual(self.outputs(), {"pr-number": "7", "open-threads": "0", "head-sha": self.head})
         self.assertEqual(list(self.workspace.rglob(".git")), [])
 
+    def test_a_summary_reads_no_thread_and_no_shared_file(self):
+        (self.repo / ".github" / "workflows").mkdir(parents=True)
+        self.write(".github/workflows/a.yaml", "uses: windsorcli/.github/.github/workflows/b.yaml@v1.0.0\n")
+        self.head = self.commit("workflow")
+        self.answer_pr()
+        done = self.prepare("--summary")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.outputs(), {"pr-number": "7", "head-sha": self.head})
+        self.assertEqual(json.loads((self.workspace / "threads.json").read_text()), [])
+        self.assertFalse((self.workspace / "shared").exists())
+        self.assertNotIn("graphql", [path for _, path, _ in self.log("gh")])
+
+    def test_a_summary_of_a_pr_from_a_fork_is_refused(self):
+        self.answer_pr(head_repo="stranger/r")
+        self.assert_stopped(self.prepare("--summary"), "is from a fork")
+
     def test_takes_the_rules_from_the_base_branch(self):
         self.write("CLAUDE.md", "new rules\n")
         self.write("REVIEW.md", "new review rules\n")
