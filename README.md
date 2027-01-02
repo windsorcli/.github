@@ -251,6 +251,45 @@ Renovate applies the preset rules first and the `packageRules` of the repository
 
 A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository. The preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. A maintainer backports a major update of this repository.
 
+### Windsor CLI pin
+
+The preset moves a Windsor CLI pin that has the comment `# renovate: windsor-cli` on the line above it. It reads the `ref:` input of `windsorcli/action` in `.github/workflows/`, and an `ARG NAME=<pin>` line in a `Dockerfile` or `*.Dockerfile`. A pin with no comment does not move.
+
+On `main`, pin a 40-character commit SHA of `windsorcli/cli` `main`:
+
+```yaml
+      - uses: windsorcli/action@<action-sha> # main
+        with:
+          # renovate: windsor-cli
+          ref: 8043f8d3b0e6a7441a927b6a424313ed0e640ddc
+```
+
+On a release line, pin an exact version:
+
+```dockerfile
+# renovate: windsor-cli
+ARG WINDSOR_VERSION=v0.10.3
+```
+
+A commit pin follows `windsorcli/cli` `main`. Renovate opens or updates one PR for all of them only before 4am in the repository's `timezone` (UTC by default), with no release age, and GitHub auto-merge merges it when CI passes. A PR that merges inside that window can be followed by a second one. A PR that falls behind a branch that must be up to date waits for the next window.
+
+The repository MUST allow auto-merge, or the commit PR can stay open while `cli` `main` moves.
+
+A version pin follows the CLI releases and takes patch updates only on `release/**`, where a commit pin does not move.
+
+When a repository makes a release:
+
+1. Replace each commit pin with a CLI release that has what the repository needs, and merge that change.
+2. Publish the release. A patch line from its tag starts with the version.
+3. Put the commit pins back on `main`.
+
+Before you add the comment:
+
+- For a commit pin, make each CI job that runs the CLI on a PR a required check. GitHub auto-merge ignores a check that is not required, so the PR can merge while that job still runs or after it fails.
+- A commit pin needs a `windsorcli/action` that contains commit `f4a69b1`, because an older one cannot build from a commit SHA.
+- Remove a `customManagers` entry of the repository that reads the same pin, or Renovate finds it twice.
+- `config:recommended` ignores `**/tests/**`. For a pin in such a folder, set `ignorePaths` without that entry.
+
 ## Releases
 
 A repository pins a release of this repository by tag and SHA. A change that makes each caller change, such as a new required secret or a removed workflow, is a major release. Tags are immutable.
