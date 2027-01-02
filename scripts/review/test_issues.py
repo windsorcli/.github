@@ -165,7 +165,7 @@ class CleanTest(unittest.TestCase):
             "@person and @org/team": f"@{BREAK}person and @{BREAK}org/team",
             "fixes #12 and o/r#3": f"fixes #{BREAK}12 and o/r#{BREAK}3",
             "GH-12": f"GH-{BREAK}12",
-            "&#64;person &lt;": f"&{BREAK}#64;person &{BREAK}lt;",
+            "&#64;person &lt;": f"&{BREAK}#{BREAK}64;person &{BREAK}lt;",
             "<img src=x> <!-- x -->": f"<{BREAK}img src=x> <{BREAK}!-- x -->",
             "[a](b) ![a][b]": f"[a]{BREAK}(b) ![a]{BREAK}[b]",
             "https://x.test www.x.test": f"https:{BREAK}//x.test www{BREAK}.x.test",
