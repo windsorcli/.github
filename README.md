@@ -15,6 +15,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
 | `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write` | | `ANTHROPIC_API_KEY` |
+| `claude-review-issues.yaml` | A job after `claude-review.yaml` in the same caller | `contents: read`, `issues: write`, `pull-requests: write` | `ANTHROPIC_API_KEY` | |
 | `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 
 The other files in `.github/workflows` are the CI of this repository.
@@ -88,6 +89,7 @@ jobs:
 | Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. It also writes the summary again, when the PR body has the summary of a completed review. The same PRs are skipped. |
 | Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
 | `workflow_dispatch` with a PR number | A full review. |
+| End of a full review that completed | At most three new issues for older bugs, when the caller has the [`issues` job](#issues-for-older-bugs). |
 
 | Input | Default | Use |
 |---|---|---|
@@ -103,6 +105,44 @@ The workflow sets its own concurrency group, so the caller MUST NOT set one. A n
 The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
 
 The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the PR summary names the ref and the reason. It reads no other repository.
+
+### Issues for older bugs
+
+`claude-review-issues.yaml` opens a GitHub issue for a bug that is older than the PR, so that the bug is not lost after the merge. It is optional. A repository that wants it adds this job to `claude-code-review.yaml`, with the same pin as the review:
+
+```yaml
+  issues:
+    needs: review
+    if: needs.review.outputs.artifact != ''
+    uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v2.x.0
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    with:
+      artifact: ${{ needs.review.outputs.artifact }}
+      pr-number: ${{ needs.review.outputs.pr-number }}
+      head-sha: ${{ needs.review.outputs.head-sha }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+| Input | Use |
+|---|---|
+| `artifact` | The findings of the review. Required. |
+| `pr-number` | The PR of the review. Required. |
+| `head-sha` | The commit of the review. Required. |
+
+A bug gets an issue only when the review gives its file, its line, the trigger, and the wrong result. A nit gets no issue. A security fault never gets one.
+
+- A small model compares each bug with the open issues, and with the issues that were closed in the last 90 days. When the bug has an issue, the workflow opens no other one.
+- The PR body then has a link to the issue and its title in place of the full text.
+- A review opens at most three issues. The PR body keeps the text of the other bugs.
+- A new issue has the label `bug` and no milestone. It names the file and the line at the reviewed commit, the branch, the trigger, the wrong result, and the PR.
+- A PR from a fork opens no issue. Neither does a PR against a branch other than the default branch or a `release/` branch.
+- The `issues` job does not run when the review did not complete. When the `issues` job fails, the PR body keeps the text of each bug that it did not link.
+
+The comparison reads at most 500 issues of each state. With more, the job fails and opens no issue.
 
 ### New CLI version
 
