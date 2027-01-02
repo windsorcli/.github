@@ -86,7 +86,7 @@ jobs:
 |---|---|
 | PR opened or marked ready | A full review. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
 | Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. It also writes the summary again, when the PR body has the summary of a completed review. The same PRs are skipped. |
-| Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. |
+| Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. For a PR from a fork, the author of the comment MUST have write access to the repository. When the workflow refuses the review, a comment on the PR gives the reason. |
 | `workflow_dispatch` with a PR number | A full review. |
 
 | Input | Default | Use |
@@ -103,6 +103,8 @@ The workflow sets its own concurrency group, so the caller MUST NOT set one. A n
 The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
 
 The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the PR summary names the ref and the reason. It reads no other repository.
+
+The model gets the files of the PR as data. It can read only the workspace of the review, it has no shell and no network tool, and a `CLAUDE.md`, a `.claude` directory, or an `.mcp.json` of the PR configures nothing. `scripts/review/test_cli.py` checks this with the pinned CLI and a fake API, so it also tests each new CLI version.
 
 ### New CLI version
 
