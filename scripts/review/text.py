@@ -7,8 +7,8 @@ import re
 import unicodedata
 
 BREAK = "\u200b"
-# A row of a list has a place, a summary, and a scenario.
-MAX_ROW = 3500
+# A row of a list has a place, a summary, and a scenario. It can be the only record of a bug.
+MAX_ROW = 10000
 # The start of a mention, a reference, an HTML tag or entity, a link, and a bare URL.
 ACTIVE = re.compile(r"@|#(?=\d)|\bGH-(?=\d)|<|&(?=[#\w])|\](?=\\*[(\[:])|:(?=\\*/)|\bwww(?=\\*\.)", re.IGNORECASE)
 # GitHub links a commit SHA of 7 characters or more. A word of digits only stays whole,

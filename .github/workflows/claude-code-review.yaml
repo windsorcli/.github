@@ -34,7 +34,7 @@ jobs:
 
   issues:
     needs: review
-    if: needs.review.outputs.artifact != ''
+    if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}
     uses: ./.github/workflows/claude-review-issues.yaml
     permissions:
       contents: read

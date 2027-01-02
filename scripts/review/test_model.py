@@ -268,6 +268,8 @@ class ModelTest(ModelScriptTest):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual([f["summary"] for f in result["findings"]], ["Another fault."])
         self.assertNotIn("PRRT_1", (self.workspace / "earlier.json").read_text())
+        rated = json.loads((self.workspace / "findings.json").read_text())
+        self.assertEqual([f["summary"] for f in rated], ["The new line is wrong.", "Another fault."])
 
     def test_holds_the_findings_when_the_check_for_repeats_fails(self):
         self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])

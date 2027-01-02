@@ -143,7 +143,7 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
 ```yaml
   issues:
     needs: review
-    if: needs.review.outputs.artifact != ''
+    if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}
     uses: windsorcli/.github/.github/workflows/claude-review-issues.yaml@<full commit SHA> # v2.x.0
     permissions:
       contents: read
@@ -171,7 +171,7 @@ A bug gets an issue only when the review gives its file, its line, the trigger, 
 - A new issue has the label `bug` and no milestone. It names the file and the line at the reviewed commit, the branch, the trigger, the wrong result, and the PR.
 - A bug in a file that the PR renames or moves gets no issue, because the base branch does not have the new name.
 - A PR from a fork opens no issue. Neither does a PR against a branch other than the default branch or a `release/` branch.
-- The `issues` job does not run when the review did not complete. The job summary of the review has the text of each older bug, also when the `issues` job fails.
+- The `issues` job files nothing when the review did not complete. It still files the bugs when GitHub rejects a comment of the review. The job summary of the review has the text of each older bug, also when the `issues` job fails.
 
 The comparison reads at most 500 issues of each state. With more, the job fails and opens no issue.
 

@@ -211,7 +211,7 @@ class TrustTest(unittest.TestCase):
         """The second job has only the permissions of the workflow that it calls."""
         review, issues = CALLER.split("\njobs:\n")[1].split("\n  issues:\n")
         self.assertNotIn("issues: write", review)
-        self.assertIn("    needs: review\n    if: needs.review.outputs.artifact != ''\n", issues)
+        self.assertIn("    needs: review\n    if: ${{ !cancelled() && needs.review.outputs.artifact != '' }}\n", issues)
         self.assertIn("    uses: ./.github/workflows/claude-review-issues.yaml\n", issues)
         called = (WORKFLOWS / "claude-review-issues.yaml").read_text()
         granted = set(re.findall(r"^      ([a-z-]+: (?:read|write))$", issues, re.MULTILINE))

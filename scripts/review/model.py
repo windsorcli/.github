@@ -248,7 +248,8 @@ def review(workspace):
         result["hold"] = False
         if not checked_all:
             raise Incomplete(UNCHECKED)
-        caused = [finding for finding in result["findings"] if finding["severity"] != "pre_existing"]
+        # The summary rates the change, so it also gets a finding that an earlier thread has.
+        caused = [finding for finding in findings if finding["severity"] != "pre_existing"]
         write_numbered(workspace / "findings.json", caused, FIELDS)
         result["summary"] = summarize(workspace, *(["public"] if public else []))
         result["complete"] = True
