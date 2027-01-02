@@ -15,6 +15,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
 | `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write`, `security-events: write` | | `ANTHROPIC_API_KEY` |
+| `claude-review-summary.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: read`, `pull-requests: write` | | `ANTHROPIC_API_KEY` |
 | `claude-review-issues.yaml` | A job after `claude-review.yaml` in the same caller | `contents: read`, `issues: write`, `pull-requests: write` | `ANTHROPIC_API_KEY` | |
 | `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 

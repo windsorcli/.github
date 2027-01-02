@@ -262,7 +262,24 @@ class SummaryWorkflowTest(unittest.TestCase):
             with self.subTest(event):
                 self.assertEqual(self.condition(event), starts("review", event) or starts("check-threads", event))
 
-    def test_the_caller_needs_only_to_write_the_pr(self):
+    def test_only_a_run_that_starts_joins_the_group_of_the_pr(self):
+        def group_of(github):
+            text = re.search(r"^  group: >-\n((?:    .*\n)+)", SUMMARY, re.MULTILINE)[1]
+            return re.sub(r"\$\{\{(.*?)\}\}", lambda m: str(evaluate(m[1], github)), text, flags=re.DOTALL).strip()
+
+        push = changed(changed(PR_EVENT, "action", "synchronize"), "pull_request.number", 7) | {"run_id": 99}
+        comment = changed(COMMENT_EVENT, "issue.number", 7) | {"run_id": 99}
+        self.assertEqual({group_of(push), group_of(comment)}, {"claude-summary-7"})
+        for path, value in (
+            ("pull_request.draft", True),
+            ("pull_request.head.repo", {"full_name": "stranger/r"}),
+            ("pull_request.user.type", "Bot"),
+            ("pull_request.labels", [{"name": "dependencies"}]),
+        ):
+            with self.subTest(path):
+                self.assertEqual(group_of(changed(push, path, value)), "claude-summary-99")
+
+
         writes = re.findall(r"^      ([a-z-]+): write$", "".join(SUMMARY_JOBS.values()), re.MULTILINE)
         self.assertEqual(writes, ["pull-requests"])
         self.assertIn("\npermissions: {}\n", SUMMARY)
