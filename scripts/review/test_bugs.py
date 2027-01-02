@@ -1,8 +1,11 @@
 import json
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from fakes import ScriptTest, block, finding, issue, issue_page, reply
+from test_model import ModelScriptTest
 
 DESCRIBE, KNOWN = "Describe the real bugs", "Find the bugs that the repository"
 
@@ -221,6 +224,61 @@ class CompareTest(ScriptTest):
         self.replies[DESCRIBE] = self.described(1, result="It prints test-key.")
         self.replies[KNOWN] = reply(block([]))
         self.assert_failed("had a credential pattern")
+
+
+class SecurityMarkTest(ModelScriptTest):
+    """The result of model.py goes to bugs.py, as in the two workflows."""
+
+    def setUp(self):
+        super().setUp()
+        self.answers |= {
+            "GET repos/o/r/pulls/7": {"body": {
+                "head": {"repo": {"full_name": "o/r"}},
+                "base": {"ref": "main", "repo": {"default_branch": "main"}},
+            }},
+            "GET repos/o/r/contents/main.txt?ref=main": {"body": {"type": "file"}},
+            "POST issues OPEN None": issue_page([issue(1)]),
+            "POST issues CLOSED None": issue_page([]),
+        }
+
+    def steps(self, *findings, missed=()):
+        """Returns everything that the two scripts print or write, and the lines of the bugs that can get an issue."""
+        for name in ("output", "gh.log", "result.json"):
+            (self.root / name).unlink(missing_ok=True)
+        self.replies["/code-review"] = reply(block(list(findings)))
+        self.replies["Find the older faults"] = reply(block(list(missed)))
+        review, _ = self.run_model()
+        self.assertEqual(review.returncode, 0, review.stdout + review.stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory) / "work"
+            done = self.run_script("bugs.py", "prepare", self.root / "result.json", work)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            files = {str(path.relative_to(work)): path.read_text() for path in sorted(work.rglob("*.*"))}
+        printed = (review.stdout, review.stderr, done.stdout, done.stderr)
+        rows = json.loads(files.get("bugs/findings.json", "[]"))
+        calls = [(method, path) for method, path, _ in self.log("gh")]
+        return (printed, files, self.outputs(), calls), [row["line"] for row in rows]
+
+    def test_only_an_ordinary_older_bug_goes_on(self):
+        ordinary = older(line=1)
+        marked = older(line=2, security=True)
+        by_category = older(line=2, category="security")
+        unclear = [older(line=2, security=value) for value in (None, "false", 0)]
+        unmarked = older(line=2)
+        del unmarked["security"]
+        alone, lines = self.steps(ordinary)
+        self.assertEqual(lines, [1])
+        for hidden in (marked, by_category, *unclear, unmarked):
+            with self.subTest(hidden=hidden):
+                self.assertEqual(self.steps(hidden, ordinary), (alone, [1]))
+        with self.subTest("The security check finds it"):
+            self.assertEqual(self.steps(ordinary, older(line=2), missed=[2]), (alone, [1]))
+
+    def test_a_dropped_fault_looks_like_no_fault(self):
+        nothing = self.steps()
+        self.assertEqual(nothing[1], [])
+        self.assertEqual(self.steps(older(security=True)), nothing)
+        self.assertEqual(self.steps(older(), missed=[1]), nothing)
 
 
 if __name__ == "__main__":
