@@ -271,9 +271,9 @@ On a release line, pin an exact version:
 ARG WINDSOR_VERSION=v0.10.3
 ```
 
-A commit pin follows `windsorcli/cli` `main`. Renovate opens or updates one PR for all of them only before 4am UTC, with no release age, and GitHub auto-merge merges it when CI passes. A PR that merges inside that window can be followed by a second one. A PR that falls behind a branch that must be up to date waits for the next window.
+A commit pin follows `windsorcli/cli` `main`. Renovate opens or updates one PR for all of them only before 4am in the repository's `timezone` (UTC by default), with no release age, and GitHub auto-merge merges it when CI passes. A PR that merges inside that window can be followed by a second one. A PR that falls behind a branch that must be up to date waits for the next window.
 
-The repository MUST allow auto-merge and require its CI checks. Without auto-merge, the commit PR can stay open while `cli` `main` moves, and without required checks GitHub does not wait for CI.
+The repository MUST allow auto-merge, or the commit PR can stay open while `cli` `main` moves. GitHub waits only for required checks, so each CI job that runs the CLI on a PR MUST be a required check. A job that is not required can fail after the merge.
 
 A version pin follows the CLI releases and takes patch updates only on `release/**`, where a commit pin does not move.
 

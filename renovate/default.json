@@ -157,6 +157,12 @@
       "enabled": false
     },
     {
+      "description": "The preset merges no Windsor CLI pin on a patch line",
+      "matchBaseBranches": ["/^release\\//"],
+      "matchDepTypes": ["windsor-cli-pin"],
+      "automerge": false
+    },
+    {
       "description": "A tool version input of a GitHub Action has no digest to pin",
       "matchDepTypes": [
         "uses-with"
