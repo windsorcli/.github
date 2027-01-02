@@ -141,6 +141,7 @@ A bug gets an issue only when the review gives its file, its line, the trigger, 
 - The PR body then has a link to the issue and a title in place of the full text. The link says when the issue is closed.
 - The reviews of one commit open at most three issues. The PR body keeps the text of the other bugs.
 - A new issue has the label `bug` and no milestone. It names the file and the line at the reviewed commit, the branch, the trigger, the wrong result, and the PR.
+- A bug in a file that the PR renames or moves gets no issue, because the base branch does not have the new name.
 - A PR from a fork opens no issue. Neither does a PR against a branch other than the default branch or a `release/` branch.
 - The `issues` job does not run when the review did not complete. When the `issues` job fails, the PR body keeps the text of each bug that it did not link.
 
