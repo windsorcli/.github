@@ -3,8 +3,8 @@
 
 It changes only the block of a completed review, and keeps the findings of that
 review in it. In a public repository, a block without the notice can list security
-faults, so it loses its list of the faults that are older than the PR. It writes nothing when the body has a summary of the same commit or
-of a newer one.
+faults, so it loses its list of the faults that are older than the PR. It writes
+nothing when the body has a summary of the same commit or of a newer one.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, GITHUB_EVENT_PATH.
 """

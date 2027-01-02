@@ -1,8 +1,8 @@
 """The summary block in the PR body, and the order of the commits that it names.
 
 A completed review writes the callout of the model, then the findings and the notes
-that are only in the body, the notice, and then the commit that it read. A refresh after a push
-changes the callout and adds the commit of the new summary:
+that are only in the body, the notice, and then the commit that it read. A refresh
+after a push changes the callout and adds the commit of the new summary:
 
     > [!NOTE] ...
 

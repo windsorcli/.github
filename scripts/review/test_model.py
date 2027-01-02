@@ -294,6 +294,8 @@ class OlderSecurityTest(ModelScriptTest):
                 done, result = self.review(self.secret | {"security": mark})
                 self.assertEqual(result["findings"], [])
                 self.assert_hidden(done, result)
+        by_category = self.secret | {"security": False, "category": "security"}
+        self.assertEqual(self.review(by_category)[1]["findings"], [])
         del self.secret["security"]
         self.assertEqual(self.review(self.secret)[1]["findings"], [])
 
