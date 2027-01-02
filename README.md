@@ -73,7 +73,7 @@ GitHub rejects a push that changes `.github/workflows` when the token cannot wri
 
 ## Claude review
 
-`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. The PR body always says so and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. A full review uses Sonnet 5.6, and a `/review opus` comment runs it with Opus 5.6. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. The PR body always says so and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
 
 Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
 
@@ -88,6 +88,7 @@ jobs:
 | PR opened or marked ready | A full review. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
 | Push to the PR | A check of the open threads that the review started. It resolves a thread when the fault is gone from the code. It also writes the summary again, when the PR body has the summary of a completed review. The same PRs are skipped. |
 | Comment that starts with the word `/review` | A full review, when an owner, a member, or a collaborator writes the comment. The last push MUST be older than the comment. For a PR from a fork, the author of the comment MUST have write access to the repository. When the workflow refuses the review, a comment on the PR gives the reason. |
+| Comment with the first line `/review opus` | The same full review with Opus 5.6, under the same rules. The line MUST be exactly that, in lowercase. Any other text after `/review` starts a review with Sonnet 5.6. |
 | `workflow_dispatch` with a PR number | A full review. |
 | End of a full review that completed | At most three new issues for older bugs, when the caller has the [`issues` job](#issues-for-older-bugs). |
 

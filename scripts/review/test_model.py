@@ -32,6 +32,7 @@ class ModelScriptTest(ScriptTest):
         self.env |= {
             "ANTHROPIC_API_KEY": "key-for-the-test",
             "REVIEW_MODEL": "big",
+            "OPUS_MODEL": "biggest",
             "CHECK_MODEL": "small",
             "EFFORT": "medium",
             "MAX_TURNS": "80",
@@ -79,6 +80,42 @@ class ModelTest(ModelScriptTest):
             self.assertEqual(call["cwd"], str(self.workspace))
         self.assertEqual([call["arguments"][call["arguments"].index("--model") + 1] for call in calls],
                          ["big", "small", "small"])
+
+    def test_a_comment_selects_the_model_of_the_full_review(self):
+        cases = {
+            "/review opus": "biggest",
+            "/review opus\r\nplease": "biggest",
+            "/review opus \n": "biggest",
+            "/review": "big",
+            "/review Opus": "big",
+            "/review opus please": "big",
+            "/review opus-5": "big",
+            "/review  opus": "big",
+            "/review\nopus": "big",
+            "/review claude-opus-5-6": "big",
+            "": "big",
+        }
+        for body, model in cases.items():
+            with self.subTest(body=body):
+                self.set_event({"comment": {"body": body}})
+                (self.root / "claude.log").unlink(missing_ok=True)
+                (self.root / "job-summary").unlink(missing_ok=True)
+                done, _ = self.run_model()
+                options = self.log("claude")[0]["arguments"]
+                self.assertEqual(options[options.index("--model") + 1], model)
+                self.assertIn(f"Model of the full review: {model}\n", done.stdout)
+                self.assertIn(f"`{model}`", (self.root / "job-summary").read_text())
+                self.assertEqual({c["arguments"][c["arguments"].index("--model") + 1]
+                                  for c in self.log("claude")[1:]}, {"small"})
+
+    def test_a_run_without_a_comment_uses_the_default_model(self):
+        for event in ({}, {"comment": None}, "not JSON"):
+            with self.subTest(event=event):
+                self.set_event(event)
+                (self.root / "claude.log").unlink(missing_ok=True)
+                self.run_model()
+                options = self.log("claude")[0]["arguments"]
+                self.assertEqual(options[options.index("--model") + 1], "big")
 
     def test_names_the_rules_that_exist(self):
         (self.workspace / "rules" / "REVIEW.md").write_text("rules")
