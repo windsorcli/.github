@@ -173,6 +173,13 @@ class CompareTest(ScriptTest):
                          [(1, "Fault 1.", None), (2, "Fault 2.", 42)])
         self.assertEqual(self.outputs(), {"found": "true"})
 
+    def test_says_when_the_issue_is_closed(self):
+        rows = [{"number": 41, "title": "A bug", "state": "OPEN"}, {"number": 42, "title": "A bug", "state": "CLOSED"}]
+        (self.root / "work/known/issues.json").write_text(json.dumps(rows))
+        self.replies[KNOWN] = reply(block([{"bug": 1, "issue": 41}, {"bug": 2, "issue": 42}]))
+        self.compare()
+        self.assertEqual([(bug["issue"], bug["closed"]) for bug in self.bugs()], [(41, False), (42, True)])
+
     def test_the_call_that_describes_the_bugs_does_not_see_the_issues(self):
         self.compare()
         self.assertEqual([call["cwd"] for call in self.log("claude")],

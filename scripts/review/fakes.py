@@ -27,6 +27,8 @@ with open(root / "gh.log", "a") as log:
 if path == "graphql":
     path = "resolve" if payload["query"].startswith("mutation") else f"threads {{payload['variables']['cursor']}}"
     if payload["query"].lstrip().startswith("query($owner:String!, $name:String!, $states"):
+        if "stateReason(enableDuplicate:true)" not in payload["query"]:
+            sys.exit("GitHub shows no DUPLICATE without enableDuplicate")
         path = f"issues {{payload['variables']['states'][0]}} {{payload['variables']['cursor']}}"
 answer = json.loads((root / "gh.json").read_text()).get(f"{{method}} {{path}}")
 if answer is None or "error" in answer:

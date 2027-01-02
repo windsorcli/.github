@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Files the older bugs that bugs.py found as issues. No model runs in this job.
 
-It files at most three issues, and replaces the text of each bug in the PR body with a
+It files at most three issues for one commit, and replaces the text of each bug in the PR body with a
 link to its issue. A bug with no issue keeps its text there. It writes nothing when the
 PR body does not have the review of HEAD_SHA, because a newer review files its own bugs.
 
@@ -44,13 +44,18 @@ ACTIVE = re.compile(r"@|#(?=\d)|\bGH-(?=\d)|<|&(?=[#\w])|\](?=\\*[(\[:])|:(?=\\*
 def clean(text, limit):
     """Returns the text as one line in which nothing is active on GitHub.
 
-    The break after an active character has no width, so a person reads the same text.
+    The break after an active character has no width, so a person reads the same text. GitHub
+    makes nothing active in a code span, so a command there stays ready to copy. That holds only
+    when each backtick stands alone and has no backslash before it. A comment always gets the
+    break, because the scripts look for markers in code spans too.
     """
     text = " ".join(text.split())
     text = "".join(character for character in text if not unicodedata.category(character).startswith("C"))
     if len(text) > limit:
         text = text[: limit - 1].rstrip() + "…"
-    return ACTIVE.sub(lambda match: match[0] + BREAK, text)
+    parts = [text] if re.search(r"``|\\`", text) else re.split(r"(`[^`]+`)", text)
+    parts[::2] = [ACTIVE.sub(lambda match: match[0] + BREAK, part) for part in parts[::2]]
+    return "".join(parts).replace("<!--", f"<!{BREAK}--")
 
 
 def bug_branch(pr, repo):
@@ -76,8 +81,8 @@ def load(path):
     for bug in bugs:
         if any(type(bug[field]) is not kind for field, kind in kinds.items()):
             raise ValueError("a bug has a field of the wrong type")
-        if bug["issue"] is not None and type(bug["issue"]) is not int:
-            raise ValueError("the issue of a bug is not a number")
+        if (bug["issue"] is not None and type(bug["issue"]) is not int) or type(bug["closed"]) is not bool:
+            raise ValueError("the issue of a bug is not valid")
     return bugs
 
 
@@ -124,7 +129,8 @@ def old_row(bug):
 
 def new_row(bug, issue):
     url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GH_REPO']}/issues/{issue}"
-    return f"- [#{issue}]({url}): {place(bug)}: {clean(bug['title'], MAX_TITLE)}"
+    state = " (closed)" if bug["closed"] else ""
+    return f"- [#{issue}]({url}){state}: {place(bug)}: {clean(bug['title'], MAX_TITLE)}"
 
 
 def has_review(pr):
@@ -146,6 +152,8 @@ def link_issues(path, linked):
         rows = [n for n, line in enumerate(lines) if line.rstrip("\r") == old_row(bug)]
         if rows:
             lines[rows[0]] = new_row(bug, issue)
+        else:
+            annotate(f"The PR body does not have the text of the bug of issue {issue}, so it gets no link.", "warning")
     changed = "\n".join(lines)
     if changed != block[0]:
         gh(path, "PATCH", {"body": body[: block.start()] + changed + body[block.end() :]})
@@ -160,9 +168,8 @@ def file_issues(bugs):
     if not branch or not has_review(pr):
         return True
     before = filed_before(repo, number, sha, bugs)
-    # The issues of an earlier run of this job count, so a run that starts again files no more than one run.
-    left = MAX_ISSUES - sum(not bug["issue"] and marker(number, sha, bug) in before for bug in bugs)
-    linked, accepted = [], True
+    # The model can link the issues of an earlier run for this commit, and they still count.
+    left, linked, accepted = MAX_ISSUES - len(before), [], True
     for bug in bugs:
         mark = marker(number, sha, bug)
         issue = bug["issue"] or before.get(mark)

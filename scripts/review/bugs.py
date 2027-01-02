@@ -37,7 +37,7 @@ query($owner:String!, $name:String!, $states:[IssueState!], $filter:IssueFilters
   repository(owner:$owner, name:$name) {
     issues(first:100, after:$cursor, states:$states, filterBy:$filter, orderBy:{field:UPDATED_AT, direction:DESC}) {
       pageInfo { hasNextPage endCursor }
-      nodes { number title body state stateReason closedAt }
+      nodes { number title body state stateReason(enableDuplicate:true) closedAt }
     } }
 }"""
 
@@ -155,22 +155,22 @@ def describe(workspace):
     return [
         {field: finding[field] for field in ("file", "line", "summary")}
         | {field: described[finding["number"]][field] for field in text}
-        | {"issue": None}
+        | {"issue": None, "closed": False}
         for finding in findings
         if finding["number"] in described
     ]
 
 
 def link(bugs, workspace):
-    """Sets `issue` of each bug that the repository has an issue for."""
-    numbers = {issue["number"] for issue in json.loads((workspace / "issues.json").read_text())}
-    if not bugs or not numbers:
+    """Sets `issue` and `closed` of each bug that the repository has an issue for."""
+    states = {issue["number"]: issue["state"] for issue in json.loads((workspace / "issues.json").read_text())}
+    if not bugs or not states:
         return
     write_numbered(workspace / "bugs.json", bugs, ("file", "title", "trigger", "result"))
     for match in objects("known", workspace, {"bug": int, "issue": int}):
-        if not 1 <= match["bug"] <= len(bugs) or match["issue"] not in numbers:
+        if not 1 <= match["bug"] <= len(bugs) or match["issue"] not in states:
             raise Incomplete("The known call gave numbers that do not exist.")
-        bugs[match["bug"] - 1]["issue"] = match["issue"]
+        bugs[match["bug"] - 1] |= {"issue": match["issue"], "closed": states[match["issue"]] == "CLOSED"}
 
 
 def compare(workspace, out):

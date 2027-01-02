@@ -6,7 +6,7 @@ from pathlib import Path
 from fakes import CALLOUT, ScriptTest
 from issues import BREAK, MAX_TEXT, MAX_TITLE, clean, marker
 from publish import list_items
-from summary import render
+from summary import END, render
 
 PR = "repos/o/r/pulls/7"
 EARLIER = "GET repos/o/r/issues?creator=github-actions%5Bbot%5D&state=all&per_page=100"
@@ -23,6 +23,7 @@ def bug(line=2, **changes):
         "trigger": f"Read line {line}.",
         "result": "The reader gets the wrong text.",
         "issue": None,
+        "closed": False,
     }
     return base | changes
 
@@ -88,6 +89,26 @@ class FileTest(ScriptTest):
         self.assertEqual(self.file(bug(issue=12)).returncode, 0)
         self.assertEqual(self.filed(), [])
         self.assertIn("- [#12](https://github.example/o/r/issues/12): `main.txt:2`: Line 2", self.body())
+
+    def test_says_that_an_existing_issue_is_closed(self):
+        self.file(bug(issue=12, closed=True))
+        self.assertIn("- [#12](https://github.example/o/r/issues/12) (closed): `main.txt:2`: Line 2", self.body())
+
+    def test_an_issue_of_the_first_run_counts_also_when_the_model_links_it(self):
+        mine = {"login": "github-actions[bot]"}
+        self.answers[EARLIER] = {"body": [
+            {"number": 20 + line, "body": marker("7", SHA, bug(line)), "user": mine} for line in (2, 3, 4)
+        ]}
+        self.file(*[bug(line, issue=20 + line) for line in (2, 3, 4)], bug(5))
+        self.assertEqual(self.filed(), [])
+        self.assertIn(row(bug(5)), self.body())
+
+    def test_warns_when_the_pr_body_has_no_text_of_the_bug(self):
+        self.show(bug(3))
+        done = self.file(bug(2))
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("::warning::The PR body does not have the text of the bug of issue 30", done.stdout)
+        self.assertEqual(self.sent("PATCH", PR), [])
 
     def test_files_at_most_three_issues(self):
         self.file(bug(2), bug(3), bug(4), bug(5), bug(6, issue=12))
@@ -179,6 +200,19 @@ class CleanTest(unittest.TestCase):
         for text, expected in cases.items():
             with self.subTest(text):
                 self.assertEqual(clean(text, 200), expected)
+
+    def test_a_command_in_a_code_span_stays(self):
+        text = "Run `curl https://x.test/a` or `npm i pkg@1.2 <x> #3`."
+        self.assertEqual(clean(text, 200), text)
+
+    def test_only_a_plain_code_span_stays(self):
+        for text in ("a ` @person", "`a` @person `b`", r"\`@person`", "``@person` ``", "`a @person", "`` `@person"):
+            with self.subTest(text):
+                self.assertIn(f"@{BREAK}person", clean(text, 200))
+        self.assertIn(f"@{BREAK}person", clean("`" + "x" * 90 + "@person" + "y" * 90 + "`", 120))
+
+    def test_a_marker_in_a_code_span_is_no_marker(self):
+        self.assertNotIn("<!--", clean(f"`{END}` and `{marker('7', SHA, bug())}`", 300))
 
     def test_ordinary_text_stays(self):
         text = "Run `a && b | c[0]` on line 3: it gives `x.y: z` (not 4) & stops. # no"
