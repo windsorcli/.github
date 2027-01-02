@@ -249,13 +249,13 @@ Extend the preset at a release tag:
 
 Renovate applies the preset rules first and the `packageRules` of the repository after them, so a repository rule can undo a preset rule. A repository rule that sets `enabled: true` for minor updates MUST NOT match `release/**` branches. A repository rule that sets `pinDigests: true` for the `github-actions` manager also pins `uses-with` inputs, so the repository MUST set `pinDigests: false` for that `depType` after it.
 
-A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository and [each Windsor CLI release](#windsor-cli-pin). The preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. That rule MUST set `matchUpdateTypes` without `major`, or it merges a major Windsor CLI release with no person. A maintainer backports a major update of this repository.
+A repository with patch lines sets `baseBranchPatterns`, which replaces the value in the preset. Each patch line takes patch and digest updates, Terraform provider patches included, on any day. It also takes minor updates of this repository and [the latest Windsor CLI](#windsor-cli-pin). Except for a CLI commit pin, the preset merges no patch line update itself: a repository that wants this adds an `automerge` rule after its review rules. That rule MUST set `matchUpdateTypes` without `major`, or it merges a major Windsor CLI release with no person. A maintainer backports a major update of this repository.
 
 ### Windsor CLI pin
 
 The preset moves a Windsor CLI pin that has the comment `# renovate: windsor-cli` on the line above it. It reads the `ref:` input of `windsorcli/action` in `.github/workflows/`, and an `ARG NAME=<pin>` line in a `Dockerfile` or `*.Dockerfile`. A pin with no comment does not move.
 
-On `main`, pin a 40-character commit SHA of `windsorcli/cli` `main`:
+On `main` and on each patch line, pin a 40-character commit SHA of `windsorcli/cli` `main`:
 
 ```yaml
       - uses: windsorcli/action@<action-sha> # main
@@ -264,24 +264,26 @@ On `main`, pin a 40-character commit SHA of `windsorcli/cli` `main`:
           ref: 8043f8d3b0e6a7441a927b6a424313ed0e640ddc
 ```
 
-On a release line, pin an exact version:
+In a release, pin an exact version:
 
 ```dockerfile
 # renovate: windsor-cli
 ARG WINDSOR_VERSION=v0.10.3
 ```
 
-A commit pin follows `windsorcli/cli` `main`. Renovate opens or updates one PR for all of them only before 4am in the repository's `timezone` (UTC by default), with no release age, and GitHub auto-merge merges it when CI passes. A PR that merges inside that window can be followed by a second one. A PR that falls behind a branch that must be up to date waits for the next window.
+A commit pin follows `windsorcli/cli` `main`, on a patch line too, because a patch line always works with the latest CLI. Renovate opens or updates one PR per branch for all of them only before 4am in the repository's `timezone` (UTC by default), with no release age, and GitHub auto-merge merges it when CI passes. A PR that merges inside that window can be followed by a second one. A PR that falls behind a branch that must be up to date waits for the next window.
 
 The repository MUST allow auto-merge, or the commit PR can stay open while `cli` `main` moves.
 
-A version pin follows the CLI releases. On `release/**`, one PR moves it to the latest release, minor and major included, because a patch line always works with the latest CLI. A commit pin does not move there. A `packageRules` entry of the repository that sets `separateMajorMinor: true` on `release/**` MUST NOT match the `windsor-cli-pin` `depType`, or Renovate opens more than one PR.
+A repository rule that sets `schedule` on `release/**` MUST NOT match the `windsor-cli-pin` `depType`, or it replaces that window.
+
+A version pin follows the CLI releases. On `release/**`, one PR moves it to the latest release, minor and major included, and the preset does not merge it. A `packageRules` entry of the repository that sets `separateMajorMinor: true` on `release/**` MUST NOT match the `windsor-cli-pin` `depType`, or Renovate opens more than one PR.
 
 When a repository makes a release:
 
 1. Replace each commit pin with a CLI release that has what the repository needs, and merge that change.
 2. Publish the release. A patch line from its tag starts with the version.
-3. Put the commit pins back on `main`.
+3. Put the commit pins back on `main` and on the new patch line.
 
 Before you add the comment:
 

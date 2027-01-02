@@ -150,13 +150,6 @@
       "platformAutomerge": true
     },
     {
-      "description": "A patch line takes no Windsor CLI commit, because a release pins a version",
-      "matchBaseBranches": ["/^release\\//"],
-      "matchDepTypes": ["windsor-cli-pin"],
-      "matchDatasources": ["git-refs"],
-      "enabled": false
-    },
-    {
       "description": "A patch line takes each Windsor CLI release, minor and major included, in one PR",
       "matchBaseBranches": ["/^release\\//"],
       "matchDepTypes": ["windsor-cli-pin"],
@@ -166,9 +159,10 @@
       "separateMinorPatch": false
     },
     {
-      "description": "The preset merges no Windsor CLI pin on a patch line",
+      "description": "The preset merges no Windsor CLI version pin on a patch line",
       "matchBaseBranches": ["/^release\\//"],
       "matchDepTypes": ["windsor-cli-pin"],
+      "matchDatasources": ["github-releases"],
       "automerge": false
     },
     {
