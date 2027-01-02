@@ -41,6 +41,8 @@ class GuardTest(unittest.TestCase):
 
 
 class CliPinTest(unittest.TestCase):
+    # test_renovate_finds_the_cli_commit applies the Renovate pattern to the workflow, because a
+    # pattern that no longer matches stops the updates with no error.
     def test_renovate_finds_the_cli_commit(self):
         with open(WORKFLOW, encoding="utf-8") as handle:
             workflow = handle.read()
