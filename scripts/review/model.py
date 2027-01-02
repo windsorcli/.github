@@ -12,8 +12,10 @@ settings, plugins, CLAUDE.md, or MCP servers. This script discards the result
 when it has a credential in it. It prints no text of the model.
 
 The result of a public repository has no security fault that is older than the PR.
-The artifact and the log are public too, so the script drops these faults before it
-writes the result or starts the summary call, and no output says that it dropped one.
+The artifact and the log are public too, so the script takes these faults out before it
+writes the result or starts the summary call, and no output says that it found one. A
+review writes them to a second file for alerts.py, outside the workspace and after the
+last call, so that no model reads it.
 
 Env: ANTHROPIC_API_KEY, REVIEW_MODEL, OPUS_MODEL, CHECK_MODEL, EFFORT, MAX_TURNS,
 REVIEW_BUDGET_USD, CHECK_BUDGET_USD, GITHUB_EVENT_PATH, GITHUB_STEP_SUMMARY.
@@ -50,6 +52,12 @@ class Incomplete(Exception):
 def has_credential(text):
     key = os.environ.get("ANTHROPIC_API_KEY")
     return bool(CREDENTIAL.search(text)) or bool(key and key in text)
+
+
+def without_credentials(text):
+    """Hides each credential in a text, so that a fault that quotes one still gets its alert."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    return CREDENTIAL.sub("[credential]", text.replace(key, "[credential]") if key else text)
 
 
 def strings(value):
@@ -163,11 +171,12 @@ def find(workspace):
 
 
 def without_older_security(findings, workspace):
-    """Returns the findings without the security faults that are older than the PR, and whether the check worked.
+    """Splits off the security faults that are older than the PR.
 
-    Without a check, no fault that is older than the PR stays. The call runs also when it has
-    no fault to check, because the log shows each call. Its file goes away before the next
-    call, which can read the workspace.
+    Returns the other findings, these faults, and whether the check worked. Without a check,
+    each fault that is older than the PR counts as a security fault. The call runs also when
+    it has no fault to check, because the log shows each call. Its file goes away before the
+    next call, which can read the workspace.
     """
     older = [f for f in findings if f["severity"] == "pre_existing" and not f["security"]]
     path, checked_all = workspace / "older.json", True
@@ -180,7 +189,8 @@ def without_older_security(findings, workspace):
     finally:
         path.unlink()
     kept = {id(finding) for finding in older}
-    return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], checked_all
+    private = [f for f in findings if f["severity"] == "pre_existing" and id(f) not in kept]
+    return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], private, checked_all
 
 
 def without_repeats(findings, workspace):
@@ -214,6 +224,11 @@ def summarize(workspace, *more):
 
 
 def review(workspace):
+    """Returns the public result, the error for the log, and the faults for alerts.py.
+
+    A later failure keeps these faults, because the next review can miss them.
+    """
+    private = []
     result = {"complete": False, "reason": "", "summary": "", "findings": [], "hold": True}
     result["missing"] = missing_files(workspace)
     try:
@@ -221,7 +236,7 @@ def review(workspace):
             raise Incomplete(NO_KEY)
         findings, checked_all, public = find(workspace), True, not is_private_repo()
         if public:
-            findings, checked_all = without_older_security(findings, workspace)
+            findings, private, checked_all = without_older_security(findings, workspace)
         result["findings"] = findings
         result["findings"] = without_repeats(result["findings"], workspace)
         result["hold"] = False
@@ -233,7 +248,9 @@ def review(workspace):
         result["reason"] = str(error)
     if any(has_credential(text) for text in strings(result)):
         result = {"complete": False, "reason": DISCARDED, "summary": "", "findings": [], "hold": True}
-    return result, result["reason"]
+    for fault in private:
+        fault |= {field: without_credentials(fault[field]) for field in ("file", "summary", "failure_scenario")}
+    return result, result["reason"], private
 
 
 def check_threads(workspace):
@@ -264,7 +281,11 @@ def summarize_push(workspace):
 
 if __name__ == "__main__":
     mode, workspace, out = sys.argv[1], Path(sys.argv[2]).resolve(), Path(sys.argv[3])
-    result, error = {"review": review, "threads": check_threads, "summary": summarize_push}[mode](workspace)
+    if mode == "review":
+        result, error, private = review(workspace)
+        Path(sys.argv[4]).write_text(json.dumps(private))
+    else:
+        result, error = {"threads": check_threads, "summary": summarize_push}[mode](workspace)
     out.write_text(json.dumps(result))
     set_output("written", "true")
     if error:

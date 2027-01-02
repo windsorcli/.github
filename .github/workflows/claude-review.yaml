@@ -1,9 +1,11 @@
 # Shared workflow that reviews a PR with the /code-review command of Claude Code.
 # The caller sets the triggers and passes ANTHROPIC_API_KEY by name.
-# The caller job needs `contents: write` and `pull-requests: write`.
+# The caller job needs `contents: write`, `pull-requests: write`, and `security-events: write`.
 #
-# A job that runs the model has a read-only token, and the model has no shell.
-# A job that writes to the PR runs no model. Each job gets its scripts from the
+# A job that runs the model cannot write to the repository or the PR, and the model has
+# no shell. The review job can also write code scanning alerts, because a security fault
+# that is older than the PR must not leave the job in an artifact. Only the step after
+# the model gets that token. A job that writes to the PR runs no model. Each job gets its scripts from the
 # commit of this workflow, and none runs code of the PR. The caller in this
 # repository is the exception: it uses the local path, so a PR from a branch here
 # runs its own version of the workflow and the scripts.
@@ -89,6 +91,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      security-events: write
     outputs:
       pr-number: ${{ steps.prepare.outputs.pr-number }}
       head-sha: ${{ steps.prepare.outputs.head-sha }}
@@ -121,7 +124,7 @@ jobs:
         id: model
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python3 .claude-review/scripts/review/model.py review "$RUNNER_TEMP/review" "$RUNNER_TEMP/review.json"
+        run: python3 .claude-review/scripts/review/model.py review "$RUNNER_TEMP/review" "$RUNNER_TEMP/review.json" "$RUNNER_TEMP/private.json"
 
       - name: Upload the result
         id: upload
@@ -132,6 +135,16 @@ jobs:
           path: ${{ runner.temp }}/review.json
           if-no-files-found: error
           retention-days: 1
+
+      # Runs in each review of a public repository, so that it does not show that there is a fault.
+      - name: Upload to code scanning
+        if: ${{ !cancelled() && steps.model.outputs.written == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.prepare.outputs.pr-number }}
+          HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
+        run: python3 .claude-review/scripts/review/alerts.py "$RUNNER_TEMP/private.json"
 
   publish:
     name: Publish Review

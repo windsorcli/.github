@@ -14,7 +14,7 @@ A repository keeps a small caller file for each workflow that it uses. The calle
 | `patch-line-failure-notice.yaml` | `workflow_run` completed | `{}` | `SLACK_RELEASE_WEBHOOK_URL` | |
 | `release-drafter.yaml` | `push` to `main` and `release/**` | `contents: write`, `pull-requests: read` | | |
 | `pr-labels.yaml` | `pull_request` opened, labeled, unlabeled, synchronize, reopened | `{}` | | |
-| `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write` | | `ANTHROPIC_API_KEY` |
+| `claude-review.yaml` | `pull_request` opened, ready_for_review, synchronize; `issue_comment` created; `workflow_dispatch` | `contents: write`, `pull-requests: write`, `security-events: write` | | `ANTHROPIC_API_KEY` |
 | `claude-review-issues.yaml` | A job after `claude-review.yaml` in the same caller | `contents: read`, `issues: write`, `pull-requests: write` | `ANTHROPIC_API_KEY` | |
 | `image-vulnerability-scan.yaml` | `schedule`, `workflow_dispatch` | `contents: read`, `issues: write` | | `SLACK_RELEASE_WEBHOOK_URL` |
 
@@ -73,7 +73,7 @@ GitHub rejects a push that changes `.github/workflows` when the token cannot wri
 
 ## Claude review
 
-`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. A full review uses Sonnet 5.6, and a `/review opus` comment runs it with Opus 5.6. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. The PR body always says so and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. A full review uses Sonnet 5.6, and a `/review opus` comment runs it with Opus 5.6. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. They become [private alerts](#private-alerts-for-older-security-faults). The PR body always says that they are not listed and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
 
 Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
 
@@ -108,6 +108,21 @@ The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A
 The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the PR summary names the ref and the reason. It reads no other repository.
 
 The model gets the files of the PR as data. It can read only the workspace of the review, it has no shell and no network tool, and a `CLAUDE.md`, a `.claude` directory, or an `.mcp.json` of the PR configures nothing. `scripts/review/test_cli.py` checks this with the pinned CLI and a fake API, so it also tests each new CLI version.
+
+### Private alerts for older security faults
+
+In a public repository, the review uploads the security faults that are older than the PR to code scanning. Only people with write access to the repository can read these alerts. The name of the tool is `Claude review`.
+
+The caller MUST give `security-events: write`, also in a private repository. Without it, GitHub does not start the run. The step that runs the model does not get the token.
+
+- An alert goes to the base branch of the PR when that is the default branch or a `release/` branch. For any other base, it goes to the default branch.
+- GitHub copies the alerts of a branch to an open PR from that branch, where everybody can read them. The review uses the default branch in place of a `release/` branch with an open PR. When the default branch has an open PR too, the upload does not start and the job fails.
+- Each run has its own category, so a later review does not close an alert. A person or a task closes it. Two reviews can find the same fault in other words and open two alerts.
+- The line in an alert is that of the PR head, and the text names the commit.
+- Each review uploads a result, also when it found no such fault. The run, the log, and the PR body look the same in both cases.
+- When the upload fails, the job fails with a fixed message, and the faults of that review are lost. The PR still gets its review, but the `issues` job does not run. Comment `/review` to try again.
+- A PR from a fork does not start a review itself, so its token, which can only read, uploads nothing. With `allow-forks`, a `/review` comment or a `workflow_dispatch` run has the token of the repository, and the review uploads its faults in the same way as for any other PR.
+- A private repository has no code scanning. It uploads nothing, and the PR body lists the faults.
 
 ### Issues for older bugs
 

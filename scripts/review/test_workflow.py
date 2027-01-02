@@ -155,20 +155,24 @@ class PushTest(unittest.TestCase):
 
 
 class TrustTest(unittest.TestCase):
-    def test_no_job_has_both_the_key_and_a_write_token(self):
+    def test_no_job_has_both_the_key_and_a_token_that_writes_to_the_repository(self):
         jobs = {"review", "publish", "refuse", "check-threads", "resolve-threads", "refresh-summary"}
         self.assertEqual(set(JOBS), jobs)
         for name, text in JOBS.items():
             with self.subTest(name):
-                self.assertNotEqual("secrets." in text, ": write" in text)
+                writes = set(re.findall(r"^      ([a-z-]+): write$", text, re.MULTILINE)) - {"security-events"}
+                self.assertNotEqual("secrets." in text, bool(writes))
                 self.assertEqual("secrets." in text, "model.py" in text)
 
-    def test_a_job_that_reads_the_pr_has_a_read_only_token(self):
+    def test_a_job_that_reads_the_pr_cannot_write_to_the_repository(self):
         for name, text in JOBS.items():
             with self.subTest(name):
                 granted = re.search(r"^    permissions:\n((?:      .*\n)+)", text, re.MULTILINE)[1].split("\n")[:-1]
                 if "prepare.py" in text or "model.py" in text:
-                    self.assertEqual(granted, ["      contents: read", "      pull-requests: read"])
+                    alerts = ["      security-events: write"] if name == "review" else []
+                    self.assertEqual(granted, ["      contents: read", "      pull-requests: read", *alerts])
+                else:
+                    self.assertNotIn("      security-events: write", granted)
         self.assertIn("\npermissions: {}\n", WORKFLOW)
 
     def test_the_step_with_the_key_has_no_token(self):
@@ -180,6 +184,28 @@ class TrustTest(unittest.TestCase):
             self.assertNotIn("github.token", step)
             self.assertIn("model.py", step)
         self.assertNotRegex(WORKFLOW[: WORKFLOW.index("\njobs:\n")], r"github\.token|\$\{\{ secrets\.")
+
+    def test_the_private_faults_leave_the_review_job_only_through_code_scanning(self):
+        self.assertEqual(WORKFLOW.count("private.json"), 2)
+        steps = JOBS["review"].split("      - name: ")[1:]
+        model, upload = [step for step in steps if "private.json" in step]
+        self.assertIn("model.py review ", model)
+        self.assertEqual(steps[-1], upload)
+        self.assertIn('run: python3 .claude-review/scripts/review/alerts.py "$RUNNER_TEMP/private.json"\n', upload)
+        self.assertNotIn("secrets.", upload)
+        artifacts = [step for step in steps if "actions/upload-artifact@" in step]
+        self.assertEqual(re.findall(r"^          path: (.*)$", "".join(artifacts), re.MULTILINE),
+                         ["${{ runner.temp }}/review.json"])
+
+    def test_the_upload_starts_in_each_review(self):
+        """A condition on the faults would show in the run that there is one."""
+        upload = JOBS["review"].split("      - name: Upload to code scanning\n")[1]
+        self.assertTrue(upload.startswith(
+            "        if: ${{ !cancelled() && steps.model.outputs.written == 'true' }}\n"))
+
+    def test_the_caller_gives_each_permission(self):
+        for name, access in re.findall(r"^      ([a-z-]+): (write)$", "".join(JOBS.values()), re.MULTILINE):
+            self.assertIn(f"      {name}: {access}\n", CALLER)
 
     def test_a_fork_is_refused_by_default(self):
         self.assertRegex(WORKFLOW, r"allow-forks:\n        description: .*\n        type: boolean\n        default: false\n")
