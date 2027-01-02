@@ -90,6 +90,7 @@ jobs:
     outputs:
       pr-number: ${{ steps.prepare.outputs.pr-number }}
       head-sha: ${{ steps.prepare.outputs.head-sha }}
+      refusal: ${{ steps.prepare.outputs.refusal }}
       artifact: ${{ steps.upload.outcome == 'success' && format('claude-review-{0}', github.run_attempt) || '' }}
     steps:
       - name: Check out the review scripts
@@ -108,6 +109,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr-number }}
           ALLOW_FORKS: ${{ inputs.allow-forks }}
           COMMENTED_AT: ${{ github.event.comment.created_at }}
+          COMMENTER: ${{ github.event.comment.user.login }}
         run: python3 .claude-review/scripts/review/prepare.py "$RUNNER_TEMP/review"
 
       - name: Install Claude Code
@@ -167,6 +169,32 @@ jobs:
           HEAD_SHA: ${{ needs.review.outputs.head-sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 .claude-review/scripts/review/publish.py "$RUNNER_TEMP/result/review.json"
+
+  refuse:
+    name: Report Refusal
+    needs: review
+    if: ${{ !cancelled() && github.event_name == 'issue_comment' && needs.review.outputs.refusal != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the review scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .claude-review
+          persist-credentials: false
+
+      - name: Say on the PR why the review did not start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          REFUSAL: ${{ needs.review.outputs.refusal }}
+        run: python3 .claude-review/scripts/review/refuse.py
 
   check-threads:
     name: Check Threads

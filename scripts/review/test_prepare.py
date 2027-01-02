@@ -46,6 +46,13 @@ class PrepareTest(ScriptTest):
         path = f"GET repos/{repo}/activity?ref=refs%2Fheads%2Ffix%2Fa%26b&per_page=1"
         self.answers[path] = {"body": [{"after": sha or self.head, "timestamp": timestamp}]}
 
+    def answer_fork(self, permission="write"):
+        """Saves the answers for a /review comment on a PR from a fork, which the caller allows."""
+        self.env |= {"ALLOW_FORKS": "true", "COMMENTED_AT": COMMENTED, "COMMENTER": "someone"}
+        self.answer_pr(head_repo="stranger/r")
+        self.answer_push("2027-01-01T11:59:59Z", repo="stranger/r")
+        self.answers["GET repos/o/r/collaborators/someone/permission"] = {"body": {"permission": permission}}
+
     def prepare(self, *arguments):
         return self.run_script("prepare.py", *arguments, self.workspace)
 
@@ -113,21 +120,103 @@ class PrepareTest(ScriptTest):
         self.prepare()
         self.assertNotIn("other.txt", (self.workspace / "diff.patch").read_text())
 
+    def assert_refused(self, done, text):
+        self.assert_stopped(done, text)
+        self.assertIn(text, self.outputs()["refusal"])
+        self.assertIn(f"::error::{self.outputs()['refusal']}\n", done.stdout)
+
     def test_refuses_a_fork(self):
-        self.answer_pr(head_repo="stranger/r")
-        self.assert_stopped(self.prepare(), "is from a fork")
+        self.answer_fork()
+        for value in (None, "", "false"):
+            with self.subTest(value):
+                self.env["ALLOW_FORKS"] = value or ""
+                if value is None:
+                    del self.env["ALLOW_FORKS"]
+                self.assert_refused(self.prepare(), "this repository does not review a PR from a fork")
 
     def test_refuses_a_deleted_fork(self):
         self.env["ALLOW_FORKS"] = "true"
         self.answer_pr(head_repo=None)
-        self.assert_stopped(self.prepare(), "is from a fork")
+        self.assert_refused(self.prepare(), "is from a fork")
 
     def test_accepts_a_fork_when_the_caller_allows_it(self):
-        self.env |= {"ALLOW_FORKS": "true", "COMMENTED_AT": COMMENTED}
-        self.answer_pr(head_repo="stranger/r")
-        self.answer_push("2027-01-01T11:59:59Z", repo="stranger/r")
+        for permission in ("write", "admin"):
+            with self.subTest(permission):
+                shutil.rmtree(self.workspace, ignore_errors=True)
+                self.answer_fork(permission)
+                self.assertEqual(self.prepare().returncode, 0)
+                self.assertEqual(self.outputs()["head-sha"], self.head)
+                self.assertNotIn("refusal", self.outputs())
+
+    def test_refuses_a_fork_for_a_person_who_cannot_write(self):
+        for permission in ("read", "none"):
+            with self.subTest(permission):
+                self.answer_fork(permission)
+                self.assert_refused(self.prepare(), "Only a person with write access")
+
+    def test_refuses_a_fork_when_github_does_not_answer_a_check(self):
+        for part in ("collaborators", "activity"):
+            with self.subTest(part):
+                self.answer_fork()
+                path = next(path for path in self.answers if part in path)
+                self.answers[path] = {"error": "HTTP 403"}
+                done = self.prepare()
+                self.assert_refused(done, "GitHub did not answer a check")
+                self.assertIn("HTTP 403", done.stdout)
+                self.assertNotIn("HTTP 403", self.outputs()["refusal"])
+
+    def test_refuses_a_push_to_the_fork_after_the_comment(self):
+        self.answer_fork()
+        self.answer_push("2027-01-01T12:00:01Z", repo="stranger/r")
+        self.assert_refused(self.prepare(), "pushed after the /review comment")
+
+    def test_reviews_the_commit_that_it_checked(self):
+        """The branch moves after the check. The script fetches the commit by its SHA, so the new one stays out."""
+        self.answer_fork()
+        self.write("main.txt", "later\n")
+        self.commit("later")
         self.assertEqual(self.prepare().returncode, 0)
-        self.assertEqual(self.outputs()["head-sha"], self.head)
+        self.assertEqual((self.workspace / "head" / "main.txt").read_text(), "one\ntwo\n")
+        self.assertNotIn("later", (self.workspace / "diff.patch").read_text())
+
+    def test_keeps_the_files_of_the_pr_in_head(self):
+        """The model starts in the workspace, so a configuration file of the PR must not be at its top."""
+        for name in (".claude/settings.json", ".mcp.json", ".gitconfig", ".gitmodules", "threads.json", "missing.txt"):
+            (self.repo / name).parent.mkdir(exist_ok=True)
+            self.write(name, "from the pr\n")
+        self.write("CLAUDE.md", "from the pr\n")
+        self.answer_fork()
+        self.answer_pr(head_repo="stranger/r", sha=self.commit("configuration"))
+        self.answer_push("2027-01-01T11:59:59Z", sha=self.git("rev-parse", "HEAD"), repo="stranger/r")
+        self.assertEqual(self.prepare().returncode, 0)
+        names = sorted(path.name for path in self.workspace.iterdir())
+        self.assertEqual(names, ["diff.patch", "head", "rules", "threads.json"])
+        self.assertEqual((self.workspace / "threads.json").read_text(), "[]")
+        self.assertEqual((self.workspace / "rules" / "CLAUDE.md").read_text(), "base rules\n")
+
+    def test_runs_no_filter_or_hook_for_the_files_of_the_pr(self):
+        """The runner has Git filters in its own configuration, such as the one of Git LFS."""
+        command = f"touch {self.root}/ran; cat"
+        for name in ("clean", "smudge", "textconv"):
+            section = "diff" if name == "textconv" else "filter"
+            self.git("config", "--file", self.root / ".gitconfig", f"{section}.x.{name}", command)
+        self.write(".gitattributes", "* filter=x diff=x\n")
+        self.answer_pr(sha=self.commit("filter"))
+        (self.root / "ran").unlink(missing_ok=True)
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertFalse((self.root / "ran").exists())
+
+    def test_refuses_a_path_outside_of_head(self):
+        blob = self.git("rev-parse", "HEAD:main.txt")
+        for folder in ("..", ".git"):
+            with self.subTest(folder):
+                shutil.rmtree(self.workspace, ignore_errors=True)
+                inner = self.git("mktree", input=f"100644 blob {blob}\tescaped.txt\n")
+                tree = self.git("mktree", input=f"040000 tree {inner}\t{folder}\n")
+                self.answer_pr(sha=self.git("commit-tree", tree, "-p", self.head, "-m", "escape"))
+                self.assertEqual(self.prepare().returncode, 1)
+                self.assertNotIn("head-sha", self.outputs())
+                self.assertEqual(list(self.root.rglob("escaped.txt")), [])
 
     def test_accepts_a_push_before_the_comment(self):
         self.env["COMMENTED_AT"] = COMMENTED
@@ -137,12 +226,25 @@ class PrepareTest(ScriptTest):
     def test_refuses_a_push_after_the_comment(self):
         self.env["COMMENTED_AT"] = COMMENTED
         self.answer_push("2027-01-01T12:00:01Z")
-        self.assert_stopped(self.prepare(), "pushed after the /review comment")
+        self.assert_refused(self.prepare(), "pushed after the /review comment")
 
     def test_refuses_a_head_with_no_known_push(self):
         self.env["COMMENTED_AT"] = COMMENTED
         self.answer_push("2027-01-01T11:00:00Z", sha="0" * 40)
-        self.assert_stopped(self.prepare(), "does not show when")
+        self.assert_refused(self.prepare(), "does not show when")
+
+    def test_needs_no_access_check_for_a_branch_of_the_repository(self):
+        self.env |= {"COMMENTED_AT": COMMENTED, "COMMENTER": "someone"}
+        self.answer_push("2027-01-01T11:59:59Z")
+        self.assertEqual(self.prepare().returncode, 0)
+        self.assertFalse([path for _, path, _ in self.log("gh") if "collaborators" in path])
+
+    def test_writes_the_refusal_on_the_pr(self):
+        self.env["REFUSAL"] = "PR 7 is from a fork."
+        self.answers["POST repos/o/r/issues/7/comments"] = {"body": {}}
+        self.assertEqual(self.run_script("refuse.py").returncode, 0)
+        text = "> [!WARNING]\n> **Review did not start**\n>\n> PR 7 is from a fork."
+        self.assertEqual(self.log("gh"), [["POST", "repos/o/r/issues/7/comments", {"body": text}]])
 
     def test_refuses_a_pr_number_that_is_not_a_number(self):
         self.env["PR_NUMBER"] = "7/files"
