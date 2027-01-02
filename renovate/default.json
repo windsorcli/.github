@@ -25,6 +25,33 @@
       "bug"
     ]
   },
+  "customManagers": [
+    {
+      "description": "The Windsor CLI pinned to a commit of main, marked with a renovate: windsor-cli comment on the line above",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/|\\.)Dockerfile$/"],
+      "matchStrings": [
+        "#[ \\t]*renovate:[ \\t]*windsor-cli[ \\t]*\\r?\\n[ \\t]*(?:ref:|ARG[ \\t]+\\w+=)[ \\t]*[\"']?(?<currentDigest>[a-f0-9]{40})[\"']?(?:\\s|$)"
+      ],
+      "depNameTemplate": "windsorcli/cli",
+      "depTypeTemplate": "windsor-cli-pin",
+      "packageNameTemplate": "https://github.com/windsorcli/cli",
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "description": "The Windsor CLI pinned to a release, with the same comment",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/", "/(^|/|\\.)Dockerfile$/"],
+      "matchStrings": [
+        "#[ \\t]*renovate:[ \\t]*windsor-cli[ \\t]*\\r?\\n[ \\t]*(?:ref:|ARG[ \\t]+\\w+=)[ \\t]*[\"']?(?<currentValue>v\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)[\"']?(?:\\s|$)"
+      ],
+      "depNameTemplate": "windsorcli/cli",
+      "depTypeTemplate": "windsor-cli-pin",
+      "packageNameTemplate": "windsorcli/cli",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
   "packageRules": [
     {
       "description": "Update windsorcli packages at once, with no release age and no schedule",
@@ -108,6 +135,26 @@
         "at any time"
       ],
       "separateMinorPatch": true
+    },
+    {
+      "description": "One PR a day moves the Windsor CLI commit. GitHub merges it, because Renovate would push a newer commit first",
+      "matchDepTypes": ["windsor-cli-pin"],
+      "matchDatasources": ["git-refs"],
+      "groupName": "Windsor CLI commit",
+      "minimumReleaseAge": null,
+      "schedule": ["* 0-3 * * *"],
+      "updateNotScheduled": false,
+      "automerge": true,
+      "automergeType": "pr",
+      "automergeStrategy": "squash",
+      "platformAutomerge": true
+    },
+    {
+      "description": "A patch line takes no Windsor CLI commit, because a release pins a version",
+      "matchBaseBranches": ["/^release\\//"],
+      "matchDepTypes": ["windsor-cli-pin"],
+      "matchDatasources": ["git-refs"],
+      "enabled": false
     },
     {
       "description": "A tool version input of a GitHub Action has no digest to pin",
