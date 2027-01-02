@@ -63,6 +63,7 @@ def finding(**changes):
         "severity": "important",
         "summary": "The new line is wrong.",
         "failure_scenario": "Read line 2. It gives the wrong text.",
+        "security": False,
     }
     return base | changes
 
@@ -119,6 +120,11 @@ class ScriptTest(unittest.TestCase):
             [sys.executable, str(SCRIPTS / name), *map(str, arguments)],
             env=self.env, cwd=self.root, capture_output=True, text=True,
         )
+
+    def set_event(self, event):
+        """Writes the event file of the run. Without it, the repository counts as public."""
+        (self.root / "event.json").write_text(event if isinstance(event, str) else json.dumps(event))
+        self.env["GITHUB_EVENT_PATH"] = str(self.root / "event.json")
 
     def log(self, name):
         path = self.root / f"{name}.log"

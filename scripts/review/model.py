@@ -3,7 +3,7 @@
 
   review   {"complete", "reason", "summary", "findings", "hold", "missing"} for
            publish.py; "hold" means that the findings can repeat an earlier thread,
-           and "missing" names the shared files that the review did not see
+           and "missing" says what the review did not see or could not check
   threads  the IDs of the threads whose fault is gone, for resolve.py
   summary  {"summary"} of the PR after a push, for refresh.py
 
@@ -11,8 +11,12 @@ Claude can only read files in the workspace. It has no shell, and it loads no
 settings, plugins, CLAUDE.md, or MCP servers. This script discards the result
 when it has a credential in it. It prints no text of the model.
 
+The result of a public repository has no security fault that is older than the PR.
+The artifact and the log are public too, so the script drops these faults before it
+writes the result or starts the summary call, and no output says that it dropped one.
+
 Env: ANTHROPIC_API_KEY, REVIEW_MODEL, CHECK_MODEL, EFFORT, MAX_TURNS,
-REVIEW_BUDGET_USD, CHECK_BUDGET_USD.
+REVIEW_BUDGET_USD, CHECK_BUDGET_USD, GITHUB_EVENT_PATH.
 """
 
 import json
@@ -23,13 +27,17 @@ import sys
 from pathlib import Path
 
 from findings import checked, diff_lines, json_block, repo_path
-from github import annotate, set_output
+from github import annotate, is_private_repo, set_output
 
 PROMPTS = Path(__file__).parent / "prompts"
 CREDENTIAL = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{10,}|gh[pour]_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9._-]{20,}|github_pat_[A-Za-z0-9_]{20,}"
 )
 DISCARDED = "The output had a credential pattern, and the workflow discarded it."
+UNCHECKED = (
+    "The check of the faults that were there before this PR failed, so this review lists none of them. "
+    "Comment `/review` to start it again."
+)
 NO_KEY = (
     "The secret ANTHROPIC_API_KEY is empty. Add this repository to the access list of the "
     "organization secret, and pass the secret by name in the caller."
@@ -59,7 +67,10 @@ def strings(value):
 
 
 def ask(name, prompt, workspace, model, budget, timeout):
-    """Runs one `claude -p` call and returns the reply, or raises Incomplete."""
+    """Runs one `claude -p` call and returns the reply, or raises Incomplete.
+
+    The cost and the time of the security call depend on the faults that it gets, so the log does not show them.
+    """
     command = ["claude", "-p", prompt, "--model", model, "--effort", os.environ["EFFORT"]]
     command += ["--restricted", "--setting-sources", "", "--strict-mcp-config"]
     command += ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"]
@@ -77,7 +88,8 @@ def ask(name, prompt, workspace, model, budget, timeout):
         cost, subtype = answer.get("total_cost_usd") or 0, str(answer.get("subtype"))
     except (ValueError, AttributeError):
         raise Incomplete(f"The {name} call stopped with exit code {done.returncode} and no result.")
-    print(f"{name}: {subtype}, ${cost:.2f}, {(answer.get('duration_ms') or 0) // 1000}s", flush=True)
+    spent = f", ${cost:.2f}, {(answer.get('duration_ms') or 0) // 1000}s"
+    print(f"{name}: {subtype}{'' if name == 'security' else spent}", flush=True)
     if answer.get("is_error") or subtype != "success":
         # For an API error, the CLI writes the message itself, such as a low credit balance.
         detail = str(answer.get("result"))[:200] if answer.get("terminal_reason") == "api_error" else subtype
@@ -134,6 +146,27 @@ def find(workspace):
     return findings
 
 
+def without_older_security(findings, workspace):
+    """Returns the findings without the security faults that are older than the PR, and a note when the check failed.
+
+    The call runs also when it has no fault to check, because the log shows each call. Its file
+    goes away before the next call, which can read the workspace.
+    """
+    older = [f for f in findings if f["severity"] == "pre_existing" and not f["security"]]
+    path, note = workspace / "older.json", ""
+    write_numbered(path, older, ("file", "line", "summary", "failure_scenario"))
+    try:
+        missed = numbers("security", workspace, len(older))
+        older = [finding for n, finding in enumerate(older, 1) if n not in missed]
+    except Incomplete:
+        older, note = [], UNCHECKED
+        annotate(note, "warning")
+    finally:
+        path.unlink()
+    kept = {id(finding) for finding in older}
+    return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], note
+
+
 def without_repeats(findings, workspace):
     """Returns the findings that no earlier thread has."""
     fields = ("file", "line", "severity", "summary", "failure_scenario")
@@ -170,7 +203,11 @@ def review(workspace):
     try:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise Incomplete(NO_KEY)
-        result["findings"] = find(workspace)
+        findings = find(workspace)
+        if not is_private_repo():
+            findings, note = without_older_security(findings, workspace)
+            result["missing"] = f"{result['missing']}\n{note}".strip()
+        result["findings"] = findings
         result["findings"] = without_repeats(result["findings"], workspace)
         result["hold"] = False
         result["summary"] = summarize(workspace)

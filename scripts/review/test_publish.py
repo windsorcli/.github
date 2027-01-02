@@ -4,7 +4,7 @@ import unittest
 from fakes import CALLOUT, ScriptTest, finding, thread, thread_page
 from findings import diff_lines
 from publish import MAX_BODY, new_body
-from summary import END, START
+from summary import END, NOTICE, START
 
 PR = "repos/o/r/pulls/7"
 
@@ -65,6 +65,31 @@ class PublishTest(ScriptTest):
         self.assertIn("The new line is wrong.", self.body())
         self.assertIn("\n\nIt cannot see `v4`.\n\nIt cannot see `v5`.\n", self.body())
 
+    def test_each_body_of_a_public_repository_has_the_notice(self):
+        for name, findings, changes in (
+            ("clean", [], {}),
+            ("an older fault", [finding(severity="pre_existing")], {}),
+            ("not complete", [], {"complete": False, "reason": "It failed."}),
+            ("held", [finding()], {"complete": False, "reason": "It failed.", "hold": True}),
+            ("too long", [finding(severity="pre_existing", summary="x" * 9000)] * 8, {}),
+        ):
+            with self.subTest(name):
+                self.publish(*findings, **changes)
+                self.assertEqual(self.body().count(f"\n\n{NOTICE}\n\n"), 1)
+        self.run_script("publish.py", self.root / "none.json")
+        self.assertIn(NOTICE, self.body())
+
+    def test_a_private_repository_gets_no_notice(self):
+        self.set_event({"repository": {"private": True}})
+        for complete in (True, False):
+            self.publish(finding(severity="pre_existing", security=True), complete=complete)
+            self.assertIn("The new line is wrong.", self.body())
+            self.assertNotIn(NOTICE, self.body())
+
+    def test_a_security_fault_that_the_pr_adds_is_a_comment(self):
+        self.publish(finding(in_diff=True, security=True))
+        self.assertTrue(self.comments()[0]["body"].startswith("**Important:** The new line is wrong."))
+
     def test_does_not_post_its_own_comment_twice(self):
         self.publish(finding(in_diff=True))
         posted = self.comments()[0]
@@ -73,11 +98,11 @@ class PublishTest(ScriptTest):
         self.assertEqual(len(self.comments()), 1)
 
     def test_replaces_the_old_summary(self):
-        old = f"Text.\r\n\r\n{START}\nold\n{END}\n"
+        old = f"Text.\r\n\r\n{START}\nThe last one.\n{END}\n"
         self.answers[f"GET {PR}"]["body"]["body"] = old
         self.publish()
         self.assertEqual(self.body().count(START), 1)
-        self.assertNotIn("old", self.body())
+        self.assertNotIn("The last one.", self.body())
 
     def test_keeps_the_text_after_the_old_summary(self):
         self.assertEqual(new_body(f"A\n\n{START}\nold\n{END}\n\nB", "NEW"), "A\n\nB\n\nNEW")
