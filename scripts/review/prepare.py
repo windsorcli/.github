@@ -25,7 +25,8 @@ files.
 Sets the outputs pr-number, head-sha, and open-threads. With --push, threads.json
 has only the open threads, and the output refresh is "true" when the PR body has
 the summary of a completed review for another commit. It then stops before the
-fetch when no bot thread is open and refresh is "false". When the script refuses a
+fetch when no bot thread is open and refresh is "false". With --summary, no
+review runs, so threads.json is empty and shared/ is not written. When the script refuses a
 PR, it sets the output refusal to the reason, for refuse.py, and no head-sha.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER. ALLOW_FORKS is "true" to accept a PR from a
@@ -213,12 +214,13 @@ def write_shared(remote, workspace):
         (workspace / "missing.txt").write_text("\n".join(missing) + "\n")
 
 
-def prepare(workspace, push=False):
+def prepare(workspace, push=False, summary=False):
     repo, number = os.environ["GH_REPO"], pr_number()
-    threads = bot_threads(repo, number)
+    threads = [] if summary else bot_threads(repo, number)
     still_open = open_threads(threads)
     set_output("pr-number", number)
-    set_output("open-threads", len(still_open))
+    if not summary:
+        set_output("open-threads", len(still_open))
     pr = gh(f"repos/{repo}/pulls/{number}")
     head_repo = (pr["head"]["repo"] or {}).get("full_name")
     if head_repo != repo and (os.environ.get("ALLOW_FORKS") != "true" or not head_repo):
@@ -245,7 +247,7 @@ def prepare(workspace, push=False):
 
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     write_files(f"{server}/{repo}.git", pr["base"]["ref"], head_sha, workspace)
-    if not push:
+    if not push and not summary:
         write_shared(f"{server}/{SHARED}.git", workspace)
     relevant = still_open if push else [t for t in threads if not t["resolved"] or t["answered"]]
     (workspace / "threads.json").write_text(json.dumps(relevant, indent=2))
@@ -255,9 +257,11 @@ def prepare(workspace, push=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--push", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--push", action="store_true")
+    mode.add_argument("--summary", action="store_true")
     arguments = parser.parse_args()
     try:
-        prepare(arguments.workspace.resolve(), arguments.push)
+        prepare(arguments.workspace.resolve(), arguments.push, arguments.summary)
     except GitHubError as error:
         fail(error)

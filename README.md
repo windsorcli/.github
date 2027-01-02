@@ -175,6 +175,49 @@ A bug gets an issue only when the review gives its file, its line, the trigger, 
 
 The comparison reads at most 500 issues of each state. With more, the job fails and opens no issue.
 
+### Description without a review
+
+`claude-review-summary.yaml` writes the summary into the PR body and reviews nothing. It posts no comment, uploads nothing to code scanning, and files no issue. A repository that wants only the description has this caller, as `.github/workflows/claude-code-review.yaml`:
+
+```yaml
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: PR to describe
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  summary:
+    uses: windsorcli/.github/.github/workflows/claude-review-summary.yaml@<full commit SHA> # v3.x.0
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      pr-number: ${{ inputs.pr_number }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+| Event | Result |
+|---|---|
+| PR opened, marked ready, or pushed to | The summary of the new commit. It skips drafts, bots, forks, and PRs with the `dependencies` label. |
+| Comment that starts with the word `/review` | The summary again, when an owner, a member, or a collaborator writes the comment. A PR from a fork fails the job. |
+| `workflow_dispatch` with a PR number | The summary. |
+
+The summary has the callout, the risk level, and the diagram rule of a review, and the text of the author stays. The model is Sonnet 5.6 with a budget of $1 for each run. The job that runs the model cannot write, and the job that writes runs no model. When a run fails, the body keeps what it had, and `/review` starts another run. A newer run of a PR cancels the older one, so the caller MUST NOT set a concurrency group.
+
+It is a workflow of its own and not an input of `claude-review.yaml`, because GitHub does not start a caller that gives fewer permissions than any job of the called workflow asks for, also a job that it would skip.
+
 ### New CLI version
 
 Renovate opens the PR for a new version of the Claude Code CLI and does not merge it. Before you merge it, review these five PRs with the new version and the model of the workflow. The new version MUST find at least as many of the faults as the old one.

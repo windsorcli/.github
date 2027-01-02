@@ -228,6 +228,48 @@ class RefreshTest(SummaryTest):
                 self.assertIn("HTTP 502", self.done.stdout)
 
 
+class DescriptionTest(SummaryTest):
+    """A repository with no review writes the block with refresh.py --add."""
+
+    def add(self, commit=NEW, name="new"):
+        (self.root / "summary.json").write_text(json.dumps({"summary": callout(name)}))
+        self.env["HEAD_SHA"] = commit
+        before = len(self.patches())
+        done = self.run_script("refresh.py", "--add", self.root / "summary.json")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        new = self.patches()[before:]
+        if new:
+            self.answer_body(new[-1])
+        return new[-1] if new else None
+
+    def test_adds_the_block_after_the_text_of_the_author(self):
+        for body, before in ((None, ""), ("", ""), ("Closes #1\n\nBackport: no, x\n", "Closes #1\n\nBackport: no, x\n\n")):
+            with self.subTest(body=body):
+                self.answer_body(body)
+                self.assertEqual(self.add(), f"{before}{block(NEW, name='new', issues=())}\n")
+
+    def test_writes_the_summary_of_the_same_commit_again(self):
+        self.answer_body("Closes #1")
+        self.add()
+        self.assertEqual(self.add(name="second"), f"Closes #1\n\n{block(NEW, name='second', issues=())}\n")
+
+    def test_a_push_replaces_only_the_summary(self):
+        self.pushed(MIDDLE, OLD)
+        self.answer_body("Closes #1")
+        self.add(MIDDLE, "middle")
+        self.pushed(NEW, MIDDLE, OLD)
+        self.answer_body(self.patches()[-1])
+        self.assertEqual(self.add(), f"Closes #1\n\n{block(MIDDLE, NEW, 'new', ())}\n")
+
+    def test_replaces_the_warning_of_a_review_that_did_not_complete(self):
+        self.answer_body(f"Text.\n\n{START}\n\n> [!WARNING]\n> Not complete.\n\n{END}\n")
+        self.assertEqual(self.add(), f"Text.\n\n{block(NEW, name='new', issues=())}\n")
+
+    def test_keeps_the_summary_of_a_newer_commit(self):
+        self.answer_body(block(NEW, issues=()))
+        self.assertIsNone(self.add(MIDDLE))
+
+
 class LateReviewTest(SummaryTest):
     """A full review and a push can write the same body, in either order."""
 

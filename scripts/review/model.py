@@ -6,6 +6,7 @@
            and "missing" names the shared files that the review did not see
   threads  the IDs of the threads whose fault is gone, for resolve.py
   summary  {"summary"} of the PR after a push, for refresh.py
+  description  the same for a PR that no review reads
 
 Claude can only read files in the workspace. It has no shell, and it loads no
 settings, plugins, CLAUDE.md, or MCP servers. This script discards the result
@@ -274,13 +275,14 @@ def check_threads(workspace):
     return [thread["id"] for n, thread in enumerate(threads, 1) if n in fixed], ""
 
 
-def summarize_push(workspace):
+def summarize_push(workspace, note="push"):
+    """Returns the summary of the PR, and the error for the log. `note` names the prompt file that tells what findings.json has."""
     threads = json.loads((workspace / "threads.json").read_text())
     write_numbered(workspace / "findings.json", threads, ("path", "line", "body"))
     try:
         if not os.environ.get("ANTHROPIC_API_KEY"):
             raise Incomplete(NO_KEY)
-        text = summarize(workspace, "push")
+        text = summarize(workspace, note)
         if has_credential(text):
             raise Incomplete(DISCARDED)
     except Incomplete as error:
@@ -294,7 +296,8 @@ if __name__ == "__main__":
         result, error, private = review(workspace)
         Path(sys.argv[4]).write_text(json.dumps(private))
     else:
-        result, error = {"threads": check_threads, "summary": summarize_push}[mode](workspace)
+        modes = {"threads": check_threads, "summary": summarize_push, "description": lambda w: summarize_push(w, "alone")}
+        result, error = modes[mode](workspace)
     out.write_text(json.dumps(result))
     set_output("written", "true")
     if error:

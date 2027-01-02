@@ -27,7 +27,7 @@ from pathlib import Path
 
 from findings import checked
 from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number, write_job_summary
-from summary import OLDER, find, is_newer, read, render, wrap
+from summary import OLDER, is_newer, new_body, read, render, wrap
 from text import MAX_ROW, clean, place
 
 MAX_NITS = 3
@@ -83,15 +83,6 @@ def report(title, findings):
 def warning(run_url):
     """Returns the block of a review that did not complete. A refresh does not change it."""
     return wrap(f"> [!WARNING]\n> The review did not complete. See the [run]({run_url}), then comment `/review` to start it again.")
-
-
-def new_body(body, block):
-    """Puts the block at the end of the body, in place of the old one."""
-    body = body or ""
-    if old := find(body):
-        body = body[: old.start()] + body[old.end() :].lstrip()
-    rest = body.rstrip()
-    return f"{rest}\n\n{block}" if rest else block
 
 
 def write_body(path, pr, result):

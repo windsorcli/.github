@@ -237,5 +237,57 @@ class TrustTest(unittest.TestCase):
             self.assertNotIn("${{", line)
 
 
+SUMMARY = (WORKFLOWS / "claude-review-summary.yaml").read_text()
+SUMMARY_JOBS = dict(re.findall(r"^  ([a-z-]+):\n((?:(?:    .*)?\n)+)", SUMMARY[SUMMARY.index("\njobs:\n") :], re.MULTILINE))
+
+
+class SummaryWorkflowTest(unittest.TestCase):
+    """The workflow for a repository that wants only the description."""
+
+    def condition(self, github):
+        text = re.search(r"^    if: >-\n((?:      .*\n)+)", SUMMARY_JOBS["summarize"], re.MULTILINE)[1]
+        return bool(evaluate(text, github))
+
+    def test_starts_where_a_review_or_a_push_check_starts(self):
+        events = [PR_EVENT, COMMENT_EVENT, {"event_name": "workflow_dispatch", "repository": "o/r", "event": {}}]
+        events += [changed(PR_EVENT, "action", action) for action in ("ready_for_review", "synchronize")]
+        events += [changed(PR_EVENT, path, value) for path, value in (
+            ("pull_request.draft", True),
+            ("pull_request.head.repo", {"full_name": "stranger/r"}),
+            ("pull_request.user.type", "Bot"),
+            ("pull_request.labels", [{"name": "dependencies"}]),
+        )]
+        events += [changed(COMMENT_EVENT, "comment.body", "Thanks!"), changed(COMMENT_EVENT, "comment.author_association", "NONE")]
+        for event in events:
+            with self.subTest(event):
+                self.assertEqual(self.condition(event), starts("review", event) or starts("check-threads", event))
+
+    def test_the_caller_needs_only_to_write_the_pr(self):
+        writes = re.findall(r"^      ([a-z-]+): write$", "".join(SUMMARY_JOBS.values()), re.MULTILINE)
+        self.assertEqual(writes, ["pull-requests"])
+        self.assertIn("\npermissions: {}\n", SUMMARY)
+
+    def test_only_the_job_without_write_access_runs_the_model(self):
+        self.assertEqual(set(SUMMARY_JOBS), {"summarize", "write"})
+        summarize, write = SUMMARY_JOBS["summarize"], SUMMARY_JOBS["write"]
+        self.assertNotIn(": write", summarize)
+        self.assertIn("model.py", summarize)
+        for text in ("model.py", "secrets."):
+            self.assertNotIn(text, write)
+        (with_key,) = [step for step in summarize.split("      - name: ") if "secrets." in step]
+        self.assertNotIn("github.token", with_key)
+
+    def test_has_the_model_and_the_cli_of_the_review(self):
+        for name in ("CHECK_MODEL", "EFFORT", "MAX_TURNS", "CHECK_BUDGET_USD", "CLAUDE_VERSION", "CLAUDE_SHA256"):
+            pattern = rf"^  {name}: .*$"
+            self.assertEqual(re.findall(pattern, SUMMARY, re.MULTILINE), re.findall(pattern, WORKFLOW, re.MULTILINE), name)
+
+    def test_each_checkout_is_the_commit_of_the_workflow_and_no_script_has_an_expression(self):
+        for text in SUMMARY_JOBS.values():
+            self.assertIn("repository: ${{ job.workflow_repository }}\n          ref: ${{ job.workflow_sha }}", text)
+        for line in re.findall(r"^ +run: .*$", SUMMARY, re.MULTILINE):
+            self.assertNotIn("${{", line)
+
+
 if __name__ == "__main__":
     unittest.main()
