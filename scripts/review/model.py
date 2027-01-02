@@ -15,8 +15,8 @@ The result of a public repository has no security fault that is older than the P
 The artifact and the log are public too, so the script drops these faults before it
 writes the result or starts the summary call, and no output says that it dropped one.
 
-Env: ANTHROPIC_API_KEY, REVIEW_MODEL, CHECK_MODEL, EFFORT, MAX_TURNS,
-REVIEW_BUDGET_USD, CHECK_BUDGET_USD, GITHUB_EVENT_PATH.
+Env: ANTHROPIC_API_KEY, REVIEW_MODEL, OPUS_MODEL, CHECK_MODEL, EFFORT, MAX_TURNS,
+REVIEW_BUDGET_USD, CHECK_BUDGET_USD, GITHUB_EVENT_PATH, GITHUB_STEP_SUMMARY.
 """
 
 import json
@@ -124,6 +124,19 @@ def missing_files(workspace):
     return path.read_text().strip() if path.exists() else ""
 
 
+def review_model():
+    """Returns OPUS_MODEL when the first line of the comment is `/review opus`, else REVIEW_MODEL.
+
+    The text of the comment only selects one of the two IDs, and goes nowhere else.
+    """
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        first = event["comment"]["body"].splitlines()[0]
+    except (AttributeError, IndexError, KeyError, OSError, TypeError, ValueError):
+        first = ""
+    return os.environ["OPUS_MODEL" if first.rstrip() == "/review opus" else "REVIEW_MODEL"]
+
+
 def find(workspace):
     """Runs /code-review and returns its findings."""
     rules = [f"`rules/{path.name}`" for path in sorted((workspace / "rules").iterdir())]
@@ -132,7 +145,11 @@ def find(workspace):
         prompt += f" Follow the rules of this repository in {' and '.join(rules)}."
     if missing := missing_files(workspace):
         prompt += f"\n\n`shared/` is not complete:\n\n{missing}"
-    reply = ask("review", prompt, workspace, os.environ["REVIEW_MODEL"], os.environ["REVIEW_BUDGET_USD"], 1080)
+    model = review_model()
+    print(f"Model of the full review: {model}", flush=True)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
+        file.write(f"Model of the full review: `{model}`\n")
+    reply = ask("review", prompt, workspace, model, os.environ["REVIEW_BUDGET_USD"], 1080)
     try:
         findings = checked(json_block(reply))
     except ValueError as error:
