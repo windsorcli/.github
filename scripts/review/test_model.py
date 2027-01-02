@@ -2,6 +2,7 @@ import json
 import unittest
 
 from fakes import CALLOUT, ScriptTest, block, finding, reply
+from model import UNCHECKED
 
 PATCH = """ main.txt | 1 +
  1 file changed, 1 insertion(+)
@@ -17,7 +18,7 @@ index 1..2 100644
 TOKEN = "ghs_" + "a1B2" * 9
 
 
-class ModelTest(ScriptTest):
+class ModelScriptTest(ScriptTest):
     def setUp(self):
         super().setUp()
         self.workspace = self.root / "review"
@@ -27,6 +28,7 @@ class ModelTest(ScriptTest):
         (self.workspace / "diff.patch").write_text(PATCH)
         self.write_threads([])
         self.replies = {"/code-review": reply(block([finding()])), "Write the summary": reply(CALLOUT)}
+        self.replies["Find the older faults"] = reply(block([]))
         self.env |= {
             "ANTHROPIC_API_KEY": "key-for-the-test",
             "REVIEW_MODEL": "big",
@@ -53,6 +55,8 @@ class ModelTest(ScriptTest):
         self.assertEqual(self.outputs()["written"], "true")
         return done, result
 
+
+class ModelTest(ModelScriptTest):
     def test_reviews_and_summarizes(self):
         done, result = self.run_model()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -63,7 +67,7 @@ class ModelTest(ScriptTest):
     def test_gives_the_model_only_read_tools(self):
         self.run_model()
         calls = self.log("claude")
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
         for call in calls:
             options = call["arguments"]
             self.assertEqual(options[options.index("--tools") + 1], "Read,Grep,Glob")
@@ -73,7 +77,8 @@ class ModelTest(ScriptTest):
             self.assertIn("--strict-mcp-config", options)
             self.assertNotIn("--json-schema", options)
             self.assertEqual(call["cwd"], str(self.workspace))
-        self.assertEqual([call["arguments"][call["arguments"].index("--model") + 1] for call in calls], ["big", "small"])
+        self.assertEqual([call["arguments"][call["arguments"].index("--model") + 1] for call in calls],
+                         ["big", "small", "small"])
 
     def test_names_the_rules_that_exist(self):
         (self.workspace / "rules" / "REVIEW.md").write_text("rules")
@@ -90,7 +95,7 @@ class ModelTest(ScriptTest):
         (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
         _, result = self.run_model()
         self.assertEqual(result["missing"], "The review cannot see `v4`.")
-        self.assertTrue(self.log("claude")[2]["arguments"][1].endswith("The review cannot see `v4`."))
+        self.assertTrue(self.log("claude")[3]["arguments"][1].endswith("The review cannot see `v4`."))
 
     def test_fails_without_the_key(self):
         del self.env["ANTHROPIC_API_KEY"]
@@ -250,6 +255,133 @@ class ModelTest(ScriptTest):
                 self.assertNotIn(TOKEN, done.stdout + done.stderr)
         del self.env["ANTHROPIC_API_KEY"]
         self.assertIn("The secret ANTHROPIC_API_KEY is empty.", self.run_model("summary")[0].stdout)
+
+
+class OlderSecurityTest(ModelScriptTest):
+    """A security fault that is older than the PR stays out of the result and the log of a public repository."""
+
+    def setUp(self):
+        super().setUp()
+        self.fault = finding(severity="pre_existing", summary="An old fault.")
+        self.secret = finding(severity="pre_existing", summary="HIDDEN-1", failure_scenario="HIDDEN-2", security=True)
+        self.added = finding(summary="The PR adds it.", security=True)
+
+    def review(self, *findings, missed=()):
+        self.replies["/code-review"] = reply(block(list(findings)))
+        self.replies["Find the older faults"] = reply(block(list(missed)))
+        return self.run_model()
+
+    def summaries(self, result):
+        return [f["summary"] for f in result["findings"]]
+
+    def assert_hidden(self, done, result):
+        """Looks also at the workspace, because the later calls can read it."""
+        seen = [done.stdout, done.stderr, json.dumps(result)]
+        seen += [path.read_text() for path in self.workspace.rglob("*") if path.is_file()]
+        seen += [json.dumps(self.log("claude")), json.dumps(self.outputs())]
+        self.assertNotIn("HIDDEN", "".join(seen))
+
+    def test_drops_a_marked_fault_and_keeps_the_others(self):
+        done, result = self.review(self.secret, self.fault, self.added)
+        self.assertEqual(self.summaries(result), ["An old fault.", "The PR adds it."])
+        self.assertEqual((done.returncode, result["complete"], result["missing"]), (0, True, ""))
+        self.assertEqual([f["security"] for f in result["findings"]], [False, True])
+        self.assert_hidden(done, result)
+
+    def test_a_fault_without_a_valid_mark_is_a_security_fault(self):
+        for mark in (None, "false", 0):
+            with self.subTest(mark=mark):
+                done, result = self.review(self.secret | {"security": mark})
+                self.assertEqual(result["findings"], [])
+                self.assert_hidden(done, result)
+        by_category = self.secret | {"security": False, "category": "security"}
+        self.assertEqual(self.review(by_category)[1]["findings"], [])
+        del self.secret["security"]
+        self.assertEqual(self.review(self.secret)[1]["findings"], [])
+
+    def test_drops_a_fault_that_the_check_finds(self):
+        done, result = self.review(self.added, self.fault, self.secret | {"security": False}, missed=[2])
+        self.assertEqual(self.summaries(result), ["The PR adds it.", "An old fault."])
+        self.assert_hidden(done, result)
+
+    def test_the_check_gets_only_the_older_faults_without_a_mark(self):
+        script = self.root / "bin" / "claude"
+        script.write_text(script.read_text().replace("prompt = sys.argv[2]", """prompt = sys.argv[2]
+if prompt.startswith("Find the older faults"):
+    (root / "older.json").write_text(pathlib.Path("older.json").read_text())"""))
+        self.review(self.added, self.secret, self.fault)
+        (row,) = json.loads((self.root / "older.json").read_text())
+        self.assertEqual((row["number"], row["summary"]), (1, "An old fault."))
+        self.assertFalse((self.workspace / "older.json").exists())
+
+    def test_a_failed_check_drops_each_older_fault(self):
+        unmarked = self.secret | {"security": False}
+        (self.workspace / "missing.txt").write_text("The review cannot see `v4`.\n")
+        failures = {
+            "no block": reply("HIDDEN"),
+            "a wrong number": reply(block([3])),
+            "a limit": reply(None, subtype="error_max_turns", is_error=True),
+            "an API error": reply("HIDDEN", is_error=True, terminal_reason="api_error"),
+            "a crash": "HIDDEN",
+        }
+        for name, answer in failures.items():
+            with self.subTest(name):
+                self.replies["/code-review"] = reply(block([unmarked, unmarked, self.added]))
+                self.replies["Find the older faults"] = answer
+                done, result = self.assert_incomplete(UNCHECKED)
+                self.assertEqual(self.summaries(result), ["The PR adds it."])
+                self.assertEqual((result["hold"], result["missing"]), (False, "The review cannot see `v4`."))
+                self.assert_hidden(done, result)
+
+    def test_the_summary_of_a_public_repository_does_not_say_that_there_is_no_fault(self):
+        text = "Do not write that the review found no fault."
+        for found in ([], [self.secret], [self.added]):
+            self.review(*found)
+            self.assertIn(text, self.log("claude")[-1]["arguments"][1])
+        self.set_event({"repository": {"private": True}})
+        self.review()
+        self.assertNotIn(text, self.log("claude")[-1]["arguments"][1])
+
+    def test_the_output_does_not_show_a_dropped_fault(self):
+        """The cost of the call can differ with the number of faults."""
+        for check in (reply(block([])), reply("No block.")):
+            outputs = set()
+            for n, found in enumerate(([], [self.secret], [self.secret] * 3, [self.secret | {"security": False}])):
+                with self.subTest(n):
+                    self.replies["/code-review"] = reply(block(found))
+                    self.replies["Find the older faults"] = check | {"total_cost_usd": n + 1, "duration_ms": n * 9000}
+                    if len(found) == 1 and not found[0]["security"] and "[]" in check["result"]:
+                        self.replies["Find the older faults"]["result"] = block([1])
+                    done, result = self.run_model()
+                    outputs.add((done.returncode, done.stdout, done.stderr, json.dumps(result)))
+            self.assertEqual(len(outputs), 1)
+
+    def test_hides_the_fault_when_a_later_call_fails(self):
+        self.write_threads([{"id": "PRRT_1", "path": "main.txt", "line": 1, "body": "Old fault."}])
+        self.replies["Find the new"] = reply("No block.")
+        done, result = self.review(self.secret, self.fault)
+        self.assertEqual((self.summaries(result), result["hold"]), (["An old fault."], True))
+        self.assert_hidden(done, result)
+        self.write_threads([])
+        self.replies["Write the summary"] = reply("No callout.")
+        done, result = self.review(self.secret, self.fault)
+        self.assertEqual((self.summaries(result), result["complete"]), (["An old fault."], False))
+        self.assert_hidden(done, result)
+
+    def test_a_private_repository_keeps_each_fault(self):
+        self.set_event({"repository": {"private": True}})
+        _, result = self.review(self.secret, self.fault)
+        self.assertEqual(self.summaries(result), ["HIDDEN-1", "An old fault."])
+        self.assertEqual(len(self.log("claude")), 2)
+
+    def test_an_unknown_repository_is_public(self):
+        for event in ({"repository": {"private": False}}, {"repository": {"private": "true"}}, {"repository": {}},
+                      {"repository": None}, {}, [], "{"):
+            with self.subTest(event=event):
+                self.set_event(event)
+                self.assertEqual(self.review(self.secret)[1]["findings"], [])
+        self.env["GITHUB_EVENT_PATH"] = str(self.root / "none.json")
+        self.assertEqual(self.review(self.secret)[1]["findings"], [])
 
 
 if __name__ == "__main__":

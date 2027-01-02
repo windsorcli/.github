@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 from urllib.parse import quote
 
 BOTS = {"github-actions", "claude"}
@@ -96,6 +97,15 @@ def bot_threads(repo, number):
 
 def open_threads(threads):
     return [thread for thread in threads if not thread["resolved"] and not thread["answered"]]
+
+
+def is_private_repo():
+    """Says whether the event of the run is from a private repository. An unknown value counts as public."""
+    try:
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        return event["repository"]["private"] is True
+    except (KeyError, OSError, TypeError, ValueError):
+        return False
 
 
 def pr_number():
