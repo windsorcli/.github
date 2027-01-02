@@ -177,7 +177,7 @@ The comparison reads at most 500 issues of each state. With more, the job fails 
 
 ### Description without a review
 
-`claude-review-summary.yaml` writes the summary into the PR body and reviews nothing. It posts no comment, uploads nothing to code scanning, and files no issue. A repository that wants only the description has this caller, as `.github/workflows/claude-code-review.yaml`:
+`claude-review-summary.yaml` writes the summary into the PR body and reviews nothing. It posts no comment, uploads nothing to code scanning, and files no issue. A repository calls this workflow or `claude-review.yaml`, not both. One that wants only the description has this caller, as `.github/workflows/claude-code-review.yaml`:
 
 ```yaml
 name: Claude Code Review
