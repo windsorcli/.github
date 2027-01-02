@@ -4,7 +4,7 @@ import json
 import unittest
 
 from fakes import CALLOUT, ScriptTest, finding
-from summary import END, NEWER, START, read
+from summary import END, NEWER, NOTICE, START, read
 
 PR = "repos/o/r/pulls/7"
 PUSHES = "GET repos/o/r/activity?ref=refs%2Fheads%2Ffix%2Fa&per_page=100"
@@ -23,9 +23,10 @@ def callout(name):
     return CALLOUT.replace("It adds a line.", f"The {name} summary.")
 
 
-def block(reviewed=OLD, findings=LISTS, name="old"):
-    """A block as v2.3.0 of this workflow writes it."""
-    return f"{START}\n\n{callout(name)}\n\n" + (f"{findings}\n\n" if findings else "") + f"Reviewed commit {reviewed}.\n\n{END}"
+def block(reviewed=OLD, findings=LISTS, name="old", notice=NOTICE):
+    """A block of a completed review. The blocks of v2.5.0 and older have no notice."""
+    parts = (START, callout(name), findings, notice, f"Reviewed commit {reviewed}.", END)
+    return "\n\n".join(part for part in parts if part)
 
 
 class SummaryTest(ScriptTest):
@@ -74,7 +75,7 @@ class RefreshTest(SummaryTest):
     def test_describes_the_new_head_and_keeps_the_findings(self):
         self.assertEqual(
             self.refresh(),
-            f"Text.\n\n{START}\n\n{callout('new')}\n\nFrom the review of commit {OLD}:\n\n{LISTS}\n\n{NEWER}\n\n"
+            f"Text.\n\n{START}\n\n{callout('new')}\n\nFrom the review of commit {OLD}:\n\n{LISTS}\n\n{NOTICE}\n\n{NEWER}\n\n"
             f"Reviewed commit {OLD}.\n\nSummary of commit {NEW}.\n\n{END}\n",
         )
 
@@ -90,7 +91,7 @@ class RefreshTest(SummaryTest):
         self.answer_body(block(findings=""))
         body = self.refresh()
         self.assertNotIn("From the review", body)
-        self.assertIn(f"{callout('new')}\n\n{NEWER}\n\nReviewed commit {OLD}.", body)
+        self.assertIn(f"{callout('new')}\n\n{NOTICE}\n\n{NEWER}\n\nReviewed commit {OLD}.", body)
 
     def test_keeps_the_notes_about_findings_in_the_run(self):
         note = "The [run](https://github.example/run/1) has 3 more findings that did not fit here."
@@ -98,6 +99,24 @@ class RefreshTest(SummaryTest):
         body = self.refresh()
         self.assertIn(f"From the review of commit {OLD}:\n\n{note}", body)
         self.assertEqual(body.count(NEWER), 1)
+
+    def test_a_block_without_the_notice_loses_its_older_faults(self):
+        """An older version of the workflow can have listed a security fault there."""
+        for findings in (LISTS, LISTS.split("\n\n**Faults")[0], LISTS[LISTS.index("**Faults") :], ""):
+            with self.subTest(findings=findings):
+                self.answer_body(block(findings=findings, notice=""))
+                body = self.refresh()
+                self.assertNotIn("An old fault.", body)
+                self.assertNotIn("Faults that were there", body)
+                self.assertEqual("A fault." in body, "A fault." in findings)
+                self.assertEqual(body.count(NOTICE), 1)
+
+    def test_a_private_repository_keeps_its_older_faults(self):
+        self.set_event({"repository": {"private": True}})
+        self.answer_body(block(notice=""))
+        body = self.refresh()
+        self.assertIn(LISTS, body)
+        self.assertNotIn(NOTICE, body)
 
     def test_a_push_back_to_the_reviewed_commit(self):
         after_push = self.refresh()

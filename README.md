@@ -72,7 +72,7 @@ GitHub rejects a push that changes `.github/workflows` when the token cannot wri
 
 ## Claude review
 
-`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. After a push, a smaller model writes the summary again for the new commit.
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. The PR body always says so and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
 
 Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
 

@@ -15,7 +15,11 @@ def json_block(reply):
 
 
 def checked(findings):
-    """Returns the findings with only the known fields, or raises ValueError."""
+    """Returns the findings with only the known fields, or raises ValueError.
+
+    `security` is false only when the finding says so. A missing or wrong value is true, and so
+    is the category that /code-review gives to a security problem.
+    """
     if not isinstance(findings, list):
         raise ValueError("not a list")
     result = []
@@ -29,6 +33,7 @@ def checked(findings):
             "severity": item.get("severity"),
             "summary": item.get("summary"),
             "failure_scenario": item.get("failure_scenario") or "",
+            "security": item.get("security") is not False or item.get("category") == "security",
             "in_diff": item.get("in_diff") is True,
         }
         for field in ("file", "summary"):

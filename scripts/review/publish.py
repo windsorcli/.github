@@ -13,7 +13,7 @@ the shared files that the review did not see.
 Fails when the review did not complete, or when GitHub rejects the PR body or the
 comments. The job summary then has what GitHub rejected.
 
-Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY.
+Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, RUN_URL, GITHUB_STEP_SUMMARY, GITHUB_EVENT_PATH.
 """
 
 import json
@@ -23,7 +23,7 @@ from pathlib import Path
 
 from findings import SEVERITIES, checked
 from github import FINDING, GitHubError, annotate, bot_threads, fail, gh, pr_number
-from summary import NEWER, find, is_newer, read, render, wrap
+from summary import NEWER, OLDER, find, is_newer, notice, read, render, wrap
 
 MAX_NITS = 3
 # GitHub accepts 65536 characters. The rest is for a longer summary after a push.
@@ -86,7 +86,7 @@ def warning(reason, findings, newer, run_url):
     """Returns the block of a review that did not complete. A refresh does not change it."""
     lines = ["> [!WARNING]", "> **Review did not complete**", f"> {' '.join(reason.split())}"]
     link = f"See the [run]({run_url}). Comment `/review` to start it again."
-    return wrap("\n>\n".join(lines), findings, NEWER if newer else "", link)
+    return wrap("\n>\n".join(lines), findings, notice(), NEWER if newer else "", link)
 
 
 def new_body(body, block):
@@ -123,7 +123,7 @@ def write_body(path, pr, result, elsewhere, existing, note):
         return new_body(pr["body"], block + "\n")
 
     lists = list_items("Findings on lines outside the diff", elsewhere)
-    lists += list_items("Faults that were there before this PR", existing)
+    lists += list_items(OLDER, existing)
     body = body_with((lists + note).strip())
     if len(body) > MAX_BODY and (elsewhere or existing):
         write_job_summary("Findings that did not fit in the PR body", elsewhere + existing)
