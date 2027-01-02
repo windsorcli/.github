@@ -238,7 +238,7 @@ class CleanTest(unittest.TestCase):
                 cleaned = clean(f"At _{sha}_, (#{sha}).", 200)
                 self.assertEqual(cleaned.replace(BREAK, ""), f"At _{sha}_, (#{sha}).")
                 self.assertNotRegex(cleaned, "[0-9A-Fa-f]{7}")
-        for text in ("Run `git show 3d3c42e5`.", "3d3c42 is short", "x3d3c42e5 is a name", "a" * 41):
+        for text in ("Run `git show 3d3c42e5`.", "3d3c42 is short", "x3d3c42e5 is a name", "Set 2147483648 bytes", "a" * 41):
             with self.subTest(text):
                 self.assertEqual(clean(text, 200), text)
 

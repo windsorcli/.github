@@ -40,8 +40,9 @@ REVIEW_MARK = "<!-- claude-code-review:bug {} "
 BREAK = "\u200b"
 # The start of a mention, a reference, an HTML tag or entity, a link, and a bare URL.
 ACTIVE = re.compile(r"@|#(?=\d)|\bGH-(?=\d)|<|&(?=[#\w])|\](?=\\*[(\[:])|:(?=\\*/)|\bwww(?=\\*\.)", re.IGNORECASE)
-# GitHub links a commit SHA of 7 characters or more.
-COMMIT = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{7,40}(?![0-9A-Za-z])")
+# GitHub links a commit SHA of 7 characters or more. A word of digits only stays whole,
+# because it is almost always a number that a person copies.
+COMMIT = re.compile(r"(?<![0-9A-Za-z])(?![0-9]+(?![0-9A-Za-z]))[0-9A-Fa-f]{7,40}(?![0-9A-Za-z])")
 
 
 def clean(text, limit):
