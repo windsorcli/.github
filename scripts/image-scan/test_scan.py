@@ -114,7 +114,7 @@ class ScanTest(unittest.TestCase):
     def test_a_parent_without_a_graph_entry_is_an_error(self):
         components = [component("base", "data"), component("own")]
         for graph in (None, {}, {"own": []}):
-            with self.assertRaises(ValueError, msg=graph):
+            with self.assertRaises(scan.MissingGraph, msg=graph):
                 scan.bom_images(bom(components, graph))
 
     def test_the_report_names_each_parent(self):

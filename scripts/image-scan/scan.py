@@ -32,6 +32,10 @@ RATE_LIMITED = re.compile(r"toomanyrequests|429|rate limit", re.IGNORECASE)
 PERMANENT = re.compile(r"manifest unknown|name unknown|unauthorized|denied|no child with platform|mismatched platform", re.IGNORECASE)
 
 
+class MissingGraph(ValueError):
+    """The BOM has a parent blueprint and no graph entry for it."""
+
+
 def log(message):
     print(message, flush=True)
 
@@ -102,8 +106,8 @@ def sha256_of(component):
 
 # parent_images returns the parent blueprints of a BOM and the bom-refs of the images that they pull.
 # A parent is a data component. Its images are the ones the dependencies graph reaches from it, through
-# its own parents too, so the counts of two parents can overlap. Raises ValueError when the graph has
-# no entry for a parent.
+# its own parents too, so the counts of two parents can overlap. Raises MissingGraph when the graph
+# has no entry for a parent.
 def parent_images(document):
     components = document.get("components") or []
     containers = {c.get("bom-ref") for c in components if c.get("type") == "container"} - {None}
@@ -114,7 +118,7 @@ def parent_images(document):
             continue
         name = component.get("name", "")
         if component.get("bom-ref") not in graph:
-            raise ValueError(f"the dependencies graph has no entry for the parent blueprint {name!r}")
+            raise MissingGraph(f"the dependencies graph has no entry for the parent blueprint {name!r}")
         reached, queue = set(), [component["bom-ref"]]
         while queue:
             for target in graph.get(queue.pop(), []):
@@ -338,7 +342,7 @@ def main(argv=None):
                 bom, document = read_bom(repo, commit, work, args)
                 try:
                     images, inherited = bom_images(bom)
-                except ValueError as error:
+                except MissingGraph as error:
                     raise SystemExit(f"Cannot tell which images of {name} are inherited: {error}.")
                 vex_file = ""
                 if document:
