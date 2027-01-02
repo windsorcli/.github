@@ -4,8 +4,8 @@
 #
 # A job that runs the model cannot write to the repository or the PR, and the model has
 # no shell. The review job can also write code scanning alerts, because a security fault
-# that is older than the PR must not leave the job in an artifact. Only the step after
-# the model gets that token. A job that writes to the PR runs no model.
+# that is older than the PR must not leave the job in an artifact. The step that
+# runs the model gets no token. A job that writes to the PR runs no model.
 #
 # Each job gets its scripts from the commit of this workflow, and none runs code of the
 # PR. The caller in this repository is the exception: it uses the local path, so a PR

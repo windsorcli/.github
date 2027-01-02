@@ -31,6 +31,7 @@ class AlertsTest(ScriptTest):
         self.answers[f"POST {SARIFS}"] = {"body": {"id": "s1"}}
         self.answers[f"GET {SARIFS}/s1"] = {"body": {"processing_status": "complete"}}
         self.fault = finding(severity="pre_existing", summary="HIDDEN-1", failure_scenario="HIDDEN-2", security=True)
+        self.fault["unclear"] = False
 
     def set_base(self, branch, head_repo="o/r"):
         base = {"ref": branch, "repo": {"default_branch": "main"}}
@@ -62,6 +63,11 @@ class AlertsTest(ScriptTest):
                          f"Found in the review of PR 7, at main.txt:2 of commit {'c' * 40}.")
         self.assertEqual(result["locations"][0]["physicalLocation"],
                          {"artifactLocation": {"uri": "main.txt"}, "region": {"startLine": 2}})
+
+    def test_an_alert_says_when_the_check_failed(self):
+        self.upload(self.fault | {"unclear": True}, self.fault)
+        texts = [result["message"]["text"] for result in self.sent()[1]["results"]]
+        self.assertEqual(["can be an ordinary bug" in text for text in texts], [True, False])
 
     def test_each_review_has_its_own_category(self):
         """One run can review two PRs, with a matrix in the caller."""

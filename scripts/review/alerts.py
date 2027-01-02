@@ -82,6 +82,8 @@ def result(fault, number, head_sha):
     text = plain(fault["summary"]).strip()
     if scenario := plain(fault["failure_scenario"]).strip():
         text += f"\n\nHow it fails: {scenario}"
+    if fault["unclear"]:
+        text += "\n\nThe check for security faults failed, so this can be an ordinary bug."
     place = f"{file}:{line}" if line else file
     text += f"\n\nFound in the review of PR {number}, at {place} of commit {head_sha}."
     key = json.dumps([file, fault["summary"], fault["failure_scenario"]])

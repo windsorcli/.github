@@ -345,6 +345,7 @@ class OlderSecurityTest(ModelScriptTest):
         done, result = self.review(self.added, self.fault, self.secret | {"security": False}, missed=[2])
         self.assertEqual(self.summaries(result), ["The PR adds it.", "An old fault."])
         self.assertEqual(self.private(), ["HIDDEN-1"])
+        self.assertFalse(json.loads((self.root / "private.json").read_text())[0]["unclear"])
         self.assert_hidden(done, result)
 
     def test_the_check_gets_only_the_older_faults_without_a_mark(self):
@@ -369,11 +370,13 @@ if prompt.startswith("Find the older faults"):
         }
         for name, answer in failures.items():
             with self.subTest(name):
-                self.replies["/code-review"] = reply(block([unmarked, unmarked, self.added]))
+                self.replies["/code-review"] = reply(block([unmarked, unmarked, self.secret, self.added]))
                 self.replies["Find the older faults"] = answer
                 done, result = self.assert_incomplete(UNCHECKED)
                 self.assertEqual(self.summaries(result), ["The PR adds it."])
-                self.assertEqual(self.private(), ["HIDDEN-1", "HIDDEN-1"])
+                self.assertEqual(self.private(), ["HIDDEN-1", "HIDDEN-1", "HIDDEN-1"])
+                private = json.loads((self.root / "private.json").read_text())
+                self.assertEqual([f["unclear"] for f in private], [True, True, False])
                 self.assertEqual((result["hold"], result["missing"]), (False, "The review cannot see `v4`."))
                 self.assert_hidden(done, result)
 

@@ -174,9 +174,10 @@ def without_older_security(findings, workspace):
     """Splits off the security faults that are older than the PR.
 
     Returns the other findings, these faults, and whether the check worked. Without a check,
-    each fault that is older than the PR counts as a security fault. The call runs also when
-    it has no fault to check, because the log shows each call. Its file goes away before the
-    next call, which can read the workspace.
+    each fault that is older than the PR counts as a security fault, and `unclear` marks the
+    ones that the review itself did not mark. The call runs also when it has no fault to
+    check, because the log shows each call. Its file goes away before the next call, which
+    can read the workspace.
     """
     older = [f for f in findings if f["severity"] == "pre_existing" and not f["security"]]
     path, checked_all = workspace / "older.json", True
@@ -190,6 +191,8 @@ def without_older_security(findings, workspace):
         path.unlink()
     kept = {id(finding) for finding in older}
     private = [f for f in findings if f["severity"] == "pre_existing" and id(f) not in kept]
+    for fault in private:
+        fault["unclear"] = not checked_all and not fault["security"]
     return [f for f in findings if f["severity"] != "pre_existing" or id(f) in kept], private, checked_all
 
 
