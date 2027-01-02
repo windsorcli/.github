@@ -4,7 +4,7 @@ import json
 import unittest
 
 from fakes import CALLOUT, ScriptTest, finding
-from summary import END, NEWER, NOTICE, START, read
+from summary import END, NEWER, NOTICE, START, read, render
 
 PR = "repos/o/r/pulls/7"
 PUSHES = "GET repos/o/r/activity?ref=refs%2Fheads%2Ffix%2Fa&per_page=100"
@@ -23,8 +23,13 @@ def callout(name):
     return CALLOUT.replace("It adds a line.", f"The {name} summary.")
 
 
-def block(reviewed=OLD, findings=LISTS, name="old", notice=NOTICE):
-    """A block of a completed review. The blocks of v2.5.0 and older have no notice."""
+def block(reviewed=OLD, summarized=None, name="old", issues=((12, False), (30, True))):
+    """A block of a completed review."""
+    return render(callout(name), reviewed, summarized or reviewed, issues)
+
+
+def old_block(reviewed=OLD, findings=LISTS, name="old", notice=NOTICE):
+    """A block of an older version, which shows the findings. The blocks of v2.5.0 and older have no notice."""
     parts = (START, callout(name), findings, notice, f"Reviewed commit {reviewed}.", END)
     return "\n\n".join(part for part in parts if part)
 
@@ -67,17 +72,22 @@ class SummaryTest(ScriptTest):
             self.answer_body(new[-1])
         return new[-1] if new else None
 
+    def job_summary(self):
+        path = self.root / "job-summary"
+        return path.read_text() if path.exists() else ""
+
     def patches(self):
         return [payload["body"] for method, path, payload in self.log("gh") if (method, path) == ("PATCH", PR)]
 
 
 class RefreshTest(SummaryTest):
-    def test_describes_the_new_head_and_keeps_the_findings(self):
+    def test_describes_the_new_head_and_keeps_the_issues(self):
         self.assertEqual(
             self.refresh(),
-            f"Text.\n\n{START}\n\n{callout('new')}\n\nFrom the review of commit {OLD}:\n\n{LISTS}\n\n{NOTICE}\n\n{NEWER}\n\n"
-            f"Reviewed commit {OLD}.\n\nSummary of commit {NEW}.\n\n{END}\n",
+            f"Text.\n\n{START}\n\n{callout('new')}\n\nIssues for older bugs: #12, #30 (closed)\n\n"
+            f"<!-- claude-code-review:state reviewed={OLD} summarized={NEW} -->\n\n{END}\n",
         )
+        self.assertEqual(self.job_summary(), "")
 
     def test_a_second_push_changes_only_the_summary(self):
         self.pushed(MIDDLE, OLD)
@@ -87,46 +97,76 @@ class RefreshTest(SummaryTest):
         self.answer_body(first)
         self.assertEqual(self.refresh(), first.replace("The middle", "The new").replace(MIDDLE, NEW))
 
-    def test_a_review_with_no_list_gets_no_heading(self):
-        self.answer_body(block(findings=""))
-        body = self.refresh()
-        self.assertNotIn("From the review", body)
-        self.assertIn(f"{callout('new')}\n\n{NOTICE}\n\n{NEWER}\n\nReviewed commit {OLD}.", body)
+    def test_a_review_with_no_issue_has_only_the_callout(self):
+        self.answer_body(block(issues=()))
+        self.assertEqual(self.refresh(), block(OLD, NEW, "new", ()))
 
-    def test_keeps_the_notes_about_findings_in_the_run(self):
-        note = "The [run](https://github.example/run/1) has 3 more findings that did not fit here."
-        self.answer_body(block(findings=f"{NEWER}\n\n{note}"))
-        body = self.refresh()
-        self.assertIn(f"From the review of commit {OLD}:\n\n{note}", body)
-        self.assertEqual(body.count(NEWER), 1)
+    def test_changes_an_older_block_into_the_new_form(self):
+        rows = (
+            "\n- [#12](https://github.example/o/r/issues/12): `a.txt:1`: A title"
+            "\n- [#30](https://github.example/o/r/issues/30) (closed): `a.txt:2`: Another title"
+        )
+        note = f"\n\nThe [run](https://x.test/1) has 3 more findings that did not fit here.\n\n{NOTICE}\n\n{NEWER}"
+        self.answer_body(f"Text.\n\n{old_block(findings=LISTS + rows + note)}\n")
+        self.assertEqual(self.refresh(), f"Text.\n\n{block(OLD, NEW, 'new')}\n")
+        self.assertEqual(self.job_summary(), LISTS + "\n\n")
 
-    def test_a_block_without_the_notice_loses_its_older_faults(self):
+    def test_changes_an_older_block_after_a_push_into_the_new_form(self):
+        old = old_block().replace(f"{callout('old')}\n\n", f"{callout('old')}\n\nFrom the review of commit {OLD}:\n\n")
+        self.answer_body(old.replace(f"Reviewed commit {OLD}.", f"Reviewed commit {OLD}.\n\nSummary of commit {MIDDLE}."))
+        self.assertEqual(self.refresh(), block(OLD, NEW, "new", ()))
+
+    def test_the_text_of_an_older_block_is_not_active(self):
+        self.answer_body(old_block(findings="- `a.txt:1`: Ask @org/team <img src=x> [x](https://x.test)."))
+        self.refresh()
+        for active in ("@org", "<img", "](http"):
+            self.assertNotIn(active, self.job_summary())
+        self.assertIn("`a.txt:1`: Ask @", self.job_summary())
+
+    def test_a_public_block_without_the_notice_says_nothing_about_its_older_faults(self):
         """An older version of the workflow can have listed a security fault there."""
-        for findings in (LISTS, LISTS.split("\n\n**Faults")[0], LISTS[LISTS.index("**Faults") :], ""):
+        outside, older = LISTS.split("\n\n**Faults")[0], LISTS[LISTS.index("**Faults") :]
+        for findings, expected in ((LISTS, f"{outside}\n\n"), (outside, f"{outside}\n\n"), (older, ""), ("", "")):
             with self.subTest(findings=findings):
-                self.answer_body(block(findings=findings, notice=""))
-                body = self.refresh()
-                self.assertNotIn("An old fault.", body)
-                self.assertNotIn("Faults that were there", body)
-                self.assertEqual("A fault." in body, "A fault." in findings)
-                self.assertEqual(body.count(NOTICE), 1)
+                (self.root / "job-summary").unlink(missing_ok=True)
+                self.answer_body(old_block(findings=findings, notice=""))
+                self.assertEqual(self.refresh(), block(OLD, NEW, "new", ()))
+                self.assertEqual(self.job_summary(), expected)
+                self.assertNotIn("An old fault.", self.done.stdout + self.done.stderr)
 
-    def test_a_private_repository_keeps_its_older_faults(self):
+    def test_a_private_block_writes_its_older_faults_to_the_job_summary(self):
         self.set_event({"repository": {"private": True}})
-        self.answer_body(block(notice=""))
-        body = self.refresh()
-        self.assertIn(LISTS, body)
-        self.assertNotIn(NOTICE, body)
+        self.answer_body(old_block(notice=""))
+        self.assertEqual(self.refresh(), block(OLD, NEW, "new", ()))
+        self.assertIn("An old fault.", self.job_summary())
+
+    def test_takes_only_commits_and_numbers_from_the_block(self):
+        """The author of the PR can edit it."""
+        good = block()
+        added = {
+            "text": good.replace("Issues for", "@org/team reads this.\n\nIssues for"),
+            "a second state": good.replace("Issues for", f"<!-- claude-code-review:state reviewed={NEW} summarized={NEW} -->\n\nIssues for"),
+        }
+        for name, body in added.items():
+            with self.subTest(name):
+                self.answer_body(body)
+                self.assertEqual(self.refresh(), block(OLD, NEW, "new"))
+        self.answer_body(good.replace("#30 (closed)", "#30 (closed) @org/team"))
+        self.assertEqual(self.refresh(), block(OLD, NEW, "new", ()))
+        for name, body in {
+            "no commit": good.replace(f"reviewed={OLD}", "reviewed=main"),
+            "more in the state": good.replace(" -->\n\n<!-- /", " x=1 -->\n\n<!-- /"),
+            "no state": good.replace("claude-code-review:state", "state"),
+        }.items():
+            with self.subTest(name):
+                self.answer_body(body)
+                self.assertIsNone(self.refresh())
 
     def test_a_push_back_to_the_reviewed_commit(self):
         after_push = self.refresh()
         self.pushed(OLD, NEW, OLD)
         self.answer_body(after_push)
-        body = self.refresh(OLD, "last")
-        self.assertIn(callout("last"), body)
-        self.assertNotIn(NEWER, body)
-        self.assertNotIn("Summary of commit", body)
-        self.assertNotIn("From the review", body)
+        self.assertEqual(self.refresh(OLD, "last"), f"Text.\n\n{block(OLD, OLD, 'last')}\n")
 
     def test_does_not_change_a_body_without_a_complete_review(self):
         bodies = {
@@ -156,8 +196,7 @@ class RefreshTest(SummaryTest):
                 self.answer_body(before + block().replace("\n", lines) + after)
                 body = self.refresh()
                 self.assertTrue(body.startswith(f"{before}{START}\n\n{callout('new')}"))
-                self.assertTrue(body.endswith(f"Summary of commit {NEW}.\n\n{END}{after}"))
-                self.assertIn("An old fault.", body)
+                self.assertTrue(body.endswith(f"reviewed={OLD} summarized={NEW} -->\n\n{END}{after}"))
 
     def test_a_marker_in_the_summary_does_not_end_the_block(self):
         body = self.refresh(name=END)
@@ -176,7 +215,7 @@ class RefreshTest(SummaryTest):
         self.pushed(NEW, OLD, MIDDLE)
         self.answer_body(block(MIDDLE))
         self.assertIn("The old summary.", self.refresh(OLD, "old"))
-        self.assertIn(f"Reviewed commit {MIDDLE}.\n\nSummary of commit {OLD}.", self.patches()[-1])
+        self.assertEqual(self.patches()[-1], block(MIDDLE, OLD, "old"))
         self.assertIsNone(self.refresh(MIDDLE))
 
     def test_keeps_the_old_summary_when_github_fails(self):
@@ -194,36 +233,30 @@ class LateReviewTest(SummaryTest):
 
     def test_a_late_review_keeps_the_newer_summary_and_publishes_its_findings(self):
         self.refresh()
-        body = self.publish(MIDDLE, finding(severity="pre_existing", summary="Late fault."), finding(in_diff=True))
-        self.assertIn(callout("new"), body)
-        self.assertIn(f"From the review of commit {MIDDLE}:\n\n**Faults that were", body)
-        self.assertIn("Late fault.", body)
-        self.assertNotIn("An old fault.", body)
-        self.assertIn(f"{NEWER}\n\nReviewed commit {MIDDLE}.\n\nSummary of commit {NEW}.", body)
+        late = (finding(severity="pre_existing", summary="Late fault."), finding(in_diff=True))
+        self.assertEqual(self.publish(MIDDLE, *late), f"Text.\n\n{block(MIDDLE, NEW, 'new', ())}\n")
+        self.assertIn("Late fault.", self.job_summary())
         self.assertEqual(len([path for _, path, _ in self.log("gh") if path == f"{PR}/reviews"]), 1)
 
-    def test_a_refresh_after_the_late_review(self):
-        self.publish(MIDDLE, finding(severity="pre_existing", summary="Late fault."))
-        body = self.refresh()
-        self.assertIn(callout("new"), body)
-        self.assertIn("Late fault.", body)
-        self.assertIn(f"Reviewed commit {MIDDLE}.\n\nSummary of commit {NEW}.", body)
-
     def test_both_orders_give_the_same_body(self):
-        late = finding(severity="pre_existing", summary="Late fault.")
         self.refresh()
-        first = self.publish(MIDDLE, late)
+        first = self.publish(MIDDLE)
         self.answer_body(f"Text.\n\n{block()}\n")
-        self.publish(MIDDLE, late)
+        self.publish(MIDDLE)
         self.assertEqual(self.refresh(), first)
 
     def test_a_review_of_the_head_replaces_the_summary(self):
         self.refresh()
-        body = self.publish(NEW)
-        self.assertIn(callout("review"), body)
-        self.assertIn(f"Reviewed commit {NEW}.", body)
-        for text in (OLD, "Summary of commit", NEWER):
-            self.assertNotIn(text, body)
+        self.assertEqual(self.publish(NEW), f"Text.\n\n{block(NEW, name='review', issues=())}\n")
+
+    def test_a_review_replaces_a_block_of_an_older_version(self):
+        for old in (old_block(), old_block(notice=""), WARNING):
+            with self.subTest(old):
+                self.answer_body(f"Text.\n\n{old}\n")
+                self.assertEqual(self.publish(NEW), f"Text.\n\n{block(NEW, name='review', issues=())}\n")
+
+    def test_a_second_run_of_the_review_gives_the_same_body(self):
+        self.assertEqual(self.publish(NEW), self.publish(NEW))
 
     def test_a_late_review_replaces_the_summary_of_an_older_commit(self):
         self.assertIn(callout("review"), self.publish(MIDDLE))
@@ -247,7 +280,7 @@ class LateReviewTest(SummaryTest):
     def test_a_failed_review_shows_the_warning(self):
         self.refresh()
         body = self.publish(MIDDLE, complete=False, reason="It failed.", summary="", returncode=1)
-        self.assertIn("**Review did not complete**", body)
+        self.assertIn("The review did not complete.", body)
         self.assertIsNone(read(body))
         self.assertIsNone(self.refresh())
 

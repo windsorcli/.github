@@ -111,7 +111,7 @@ class PrepareTest(ScriptTest):
                 saved, self.answers[path] = self.answers[path], {"error": "HTTP 502"}
                 done = self.prepare(older())
                 self.assertEqual((done.returncode, self.outputs()), (1, {}))
-                self.assertIn("the PR body keeps the faults", done.stdout)
+                self.assertIn("The job summary of the review has the faults", done.stdout)
                 self.answers[path] = saved
 
     def test_reads_all_open_issues_and_the_ones_closed_recently(self):

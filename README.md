@@ -73,9 +73,21 @@ GitHub rejects a push that changes `.github/workflows` when the token cannot wri
 
 ## Claude review
 
-`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. A full review uses Sonnet 5.6, and a `/review opus` comment runs it with Opus 5.6. It writes a summary into the PR body and posts the findings as review comments. It posts every important finding and at most three nits. The summary lists the faults that were there before the PR. In a public repository, it leaves out the security faults among them, because the PR, the artifact, and the log are public. They become [private alerts](#private-alerts-for-older-security-faults). The PR body always says that they are not listed and names `SECURITY.md`, so each public caller MUST have that file. A security fault that the PR adds is a review comment. After a push, a smaller model writes the summary again for the new commit.
+`claude-review.yaml` reviews a PR with the `/code-review` command of Claude Code. A full review uses Sonnet 5.6, and a `/review opus` comment runs it with Opus 5.6. It writes a summary into the PR body and posts the findings as review comments. After a push, a smaller model writes the summary again for the new commit.
 
-Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path with the pinned workflow:
+The PR body never has the text of a finding. It shows the summary, one line with links to the [issues for older bugs](#issues-for-older-bugs), or a warning when the review did not complete. A hidden comment in it names the commit of the last review and the commit of the summary.
+
+| Finding | Place |
+|---|---|
+| Caused by the PR, on a line that the diff shows | A comment on the line. The review posts every important finding and at most three nits. |
+| Caused by the PR, on another line of a changed file | A comment on the file. Its text names the line. |
+| Caused by the PR, in a file that the PR does not change | A comment on the changed file that causes it, or else on the first changed file. Its text names the file and the line. |
+| A bug that is older than the PR | The job summary, and an [issue](#issues-for-older-bugs) when the caller has the `issues` job. |
+| A security fault that is older than the PR | In a public repository, only a [private alert](#private-alerts-for-older-security-faults), because the PR, the job summary, the artifact, and the log are public. In a private repository, the job summary. |
+
+The job summary of the run also has the nits over the limit, each finding that the review did not post, the reason why a review did not complete, and the shared files that it could not read.
+
+Copy [claude-code-review.yaml](.github/workflows/claude-code-review.yaml) into the repository, and replace the local path in both jobs with the pinned workflow:
 
 ```yaml
 jobs:
@@ -97,7 +109,7 @@ jobs:
 | `pr-number` | | The PR for a `workflow_dispatch` run. |
 | `allow-forks` | `false` | Accept a PR from a fork for `/review` and `workflow_dispatch`. |
 
-A push does not start a new review. The PR body names the commit of the last review and the commit of the summary, and the findings that it lists are those of the last review. Comment `/review` after a push to review the new commits. A push during the first review gets no new summary, because the PR body has none to replace. The next push or `/review` writes it. "Review did not complete" stays in the PR body until a full review completes.
+A push does not start a new review. Comment `/review` after a push to review the new commits. A push during the first review gets no new summary, because the PR body has none to replace. The next push or `/review` writes it. The warning that the review did not complete stays in the PR body until a full review completes.
 
 The workflow sets its own concurrency group, so the caller MUST NOT set one. A newer review of a PR cancels the older one.
 
@@ -105,7 +117,7 @@ The workflow sets its own concurrency group, so the caller MUST NOT set one. A n
 
 The review follows `REVIEW.md` and `CLAUDE.md` from the base branch of the PR. A PR that changes these files gets a review with the old rules. A thread in which a person wrote an answer stays open, and a new review does not post its finding again.
 
-The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the PR summary names the ref and the reason. It reads no other repository.
+The review also gets the files of this repository that the PR uses. It looks for `uses: windsorcli/.github/...@<ref>` and `github>windsorcli/.github...#<ref>` in the workflows, the actions, and the Renovate config of the PR head, and writes this repository at each ref next to the files of the PR. The ref MUST be a full commit SHA or a version tag such as `v2.4.0`, and a branch or a tag of this repository MUST contain it. A commit of a fork is refused. A review gets at most four refs and 5 MB. When it cannot get a ref, the review continues without those files, and the job summary names the ref and the reason. It reads no other repository.
 
 The model gets the files of the PR as data. It can read only the workspace of the review, it has no shell and no network tool, and a `CLAUDE.md`, a `.claude` directory, or an `.mcp.json` of the PR configures nothing. `scripts/review/test_cli.py` checks this with the pinned CLI and a fake API, so it also tests each new CLI version.
 
@@ -119,14 +131,14 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
 - GitHub copies the alerts of a branch to an open PR from that branch, where everybody can read them. The review uses the default branch in place of a `release/` branch with an open PR. When the default branch has an open PR too, the upload does not start and the job fails.
 - Each review has its own category, so a later review does not close an alert. A person or a task closes it. Two reviews can find the same fault in other words and open two alerts.
 - The line in an alert is that of the PR head, and the text names the commit.
-- Each review uploads a result, also when it found no such fault. The run, the log, and the PR body look the same in both cases.
+- Each review uploads a result, also when it found no such fault. The run, the log, the job summary, and the PR body look the same in both cases.
 - When the upload fails, the job fails with a fixed message, and the faults of that review are lost. The PR still gets its review, but the `issues` job does not run. Comment `/review` to try again.
 - A PR from a fork does not start a review itself, so its token, which can only read, uploads nothing. With `allow-forks`, a `/review` comment or a `workflow_dispatch` run has the token of the repository, and the review uploads its faults in the same way as for any other PR.
-- A private repository has no code scanning. It uploads nothing, and the PR body lists the faults.
+- A private repository has no code scanning. It uploads nothing, and the job summary lists the faults.
 
 ### Issues for older bugs
 
-`claude-review-issues.yaml` opens a GitHub issue for a bug that is older than the PR, so that the bug is not lost after the merge. It is optional. A repository that wants it adds this job to `claude-code-review.yaml`, with the same pin as the review:
+`claude-review-issues.yaml` opens a GitHub issue for a bug that is older than the PR, so that the bug is not lost after the merge. It is optional. A repository that wants it has the `issues` job in `claude-code-review.yaml`, with the same pin as the review. A repository that does not want it removes the job:
 
 ```yaml
   issues:
@@ -154,12 +166,12 @@ The caller MUST give `security-events: write`, also in a private repository. Wit
 A bug gets an issue only when the review gives its file, its line, the trigger, and the wrong result. A nit gets no issue. A security fault never gets one.
 
 - A small model compares each bug with the open issues, and with the issues that were closed in the last 90 days. When the bug has an issue, the workflow opens no other one.
-- The PR body then has a link to the issue and a title in place of the full text. The link says when the issue is closed.
-- The reviews of one commit open at most three issues. The PR body keeps the text of the other bugs.
+- The PR body gets one line with the links to the new issues and to the ones that were there. It says when an issue is closed.
+- The reviews of one commit open at most three issues. The other bugs are only in the job summary.
 - A new issue has the label `bug` and no milestone. It names the file and the line at the reviewed commit, the branch, the trigger, the wrong result, and the PR.
 - A bug in a file that the PR renames or moves gets no issue, because the base branch does not have the new name.
 - A PR from a fork opens no issue. Neither does a PR against a branch other than the default branch or a `release/` branch.
-- The `issues` job does not run when the review did not complete. When the `issues` job fails, the PR body keeps the text of each bug that it did not link.
+- The `issues` job does not run when the review did not complete. The job summary of the review has the text of each older bug, also when the `issues` job fails.
 
 The comparison reads at most 500 issues of each state. With more, the job fails and opens no issue.
 

@@ -13,7 +13,7 @@ GitHub copies the alerts of a branch to an open PR from that branch, where every
 read them. See alert_branch() for the branches that are safe.
 
 Each review has its own category, because an upload closes the older alerts of its category.
-A private repository has no code scanning, and its PR body lists the faults.
+A private repository has no code scanning, and the job summary of its review lists the faults.
 
 Env: GH_TOKEN, GH_REPO, PR_NUMBER, HEAD_SHA, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT,
 GITHUB_EVENT_PATH.

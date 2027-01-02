@@ -207,6 +207,17 @@ class TrustTest(unittest.TestCase):
         for name, access in re.findall(r"^      ([a-z-]+): (write)$", "".join(JOBS.values()), re.MULTILINE):
             self.assertIn(f"      {name}: {access}\n", CALLER)
 
+    def test_the_caller_files_the_older_bugs(self):
+        """The second job has only the permissions of the workflow that it calls."""
+        review, issues = CALLER.split("\njobs:\n")[1].split("\n  issues:\n")
+        self.assertNotIn("issues: write", review)
+        self.assertIn("    needs: review\n    if: needs.review.outputs.artifact != ''\n", issues)
+        self.assertIn("    uses: ./.github/workflows/claude-review-issues.yaml\n", issues)
+        called = (WORKFLOWS / "claude-review-issues.yaml").read_text()
+        granted = set(re.findall(r"^      ([a-z-]+: (?:read|write))$", issues, re.MULTILINE))
+        needed = set(re.findall(r"^      ([a-z-]+: (?:read|write))$", called, re.MULTILINE))
+        self.assertEqual(granted, needed - {"issues: read", "pull-requests: read"})
+
     def test_a_fork_is_refused_by_default(self):
         self.assertRegex(WORKFLOW, r"allow-forks:\n        description: .*\n        type: boolean\n        default: false\n")
         self.assertNotIn("allow-forks", CALLER)

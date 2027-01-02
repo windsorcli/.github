@@ -1,6 +1,6 @@
 Find the review comments whose fault is gone from the code. A later step resolves them.
 
-- `threads.json` has the open comments, each with a `number`, a `path`, a `line`, and a `body`. The line can be out of date, because the code moved.
+- `threads.json` has the open comments, each with a `number`, a `path`, a `line`, and a `body`. The line can be out of date, because the code moved. A comment with no `line` is about a whole file, and its `body` starts with the place of the fault, which can be in another file.
 - `head/` has the files of the repository at the head of the pull request.
 - `diff.patch` has the whole change of the pull request.
 

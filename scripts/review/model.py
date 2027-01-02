@@ -32,6 +32,7 @@ from findings import checked, diff_lines, json_block, repo_path
 from github import annotate, is_private_repo, set_output
 
 PROMPTS = Path(__file__).parent / "prompts"
+FIELDS = ("file", "line", "severity", "summary", "failure_scenario")
 CREDENTIAL = re.compile(
     r"sk-ant-[A-Za-z0-9_-]{10,}|gh[pour]_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9._-]{20,}|github_pat_[A-Za-z0-9_]{20,}"
 )
@@ -146,7 +147,7 @@ def review_model():
 
 
 def find(workspace):
-    """Runs /code-review and returns its findings."""
+    """Runs /code-review and returns its findings, each with a changed file that can get its comment."""
     rules = [f"`rules/{path.name}`" for path in sorted((workspace / "rules").iterdir())]
     prompt = (PROMPTS / "review.md").read_text().strip().replace("{effort}", os.environ["EFFORT"])
     if rules:
@@ -167,6 +168,9 @@ def find(workspace):
     for finding in findings:
         finding["file"] = repo_path(finding["file"], workspace)
         finding["in_diff"] = finding["line"] in lines.get(finding["file"], ())
+        cause = repo_path(finding["changed_file"] or "", workspace)
+        places = [path for path in (finding["file"], cause) if path in lines]
+        finding["changed_file"] = next(iter(places or lines), None)
     return findings
 
 
@@ -198,10 +202,9 @@ def without_older_security(findings, workspace):
 
 def without_repeats(findings, workspace):
     """Returns the findings that no earlier thread has."""
-    fields = ("file", "line", "severity", "summary", "failure_scenario")
-    write_numbered(workspace / "findings.json", findings, fields)
     threads = json.loads((workspace / "threads.json").read_text())
     if findings and threads:
+        write_numbered(workspace / "findings.json", findings, FIELDS)
         write_numbered(workspace / "earlier.json", threads, ("path", "line", "body"))
         repeated = numbers("repeats", workspace, len(findings))
         findings = [finding for n, finding in enumerate(findings, 1) if n not in repeated]
@@ -245,6 +248,8 @@ def review(workspace):
         result["hold"] = False
         if not checked_all:
             raise Incomplete(UNCHECKED)
+        caused = [finding for finding in result["findings"] if finding["severity"] != "pre_existing"]
+        write_numbered(workspace / "findings.json", caused, FIELDS)
         result["summary"] = summarize(workspace, *(["public"] if public else []))
         result["complete"] = True
     except Incomplete as error:

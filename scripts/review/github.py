@@ -120,6 +120,12 @@ def set_output(name, value):
         file.write(f"{name}={value}\n")
 
 
+def write_job_summary(title, *rows):
+    """Adds a title and lines to the job summary, which is as public as the repository."""
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as file:
+        file.write(f"**{title}**\n\n" + "".join(f"{row}\n" for row in rows) + "\n")
+
+
 def annotate(message, level="error"):
     """Prints an annotation on one line, so its text cannot start a second workflow command."""
     text = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
