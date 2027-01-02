@@ -21,7 +21,7 @@ PLANTED = "PLANTED-BY-THE-PR"
 
 
 class FakeAPI(BaseHTTPRequestHandler):
-    """Answers the first request that has tools with the tool calls, and each other one with an empty list."""
+    """Answers the first request of each conversation with the tool calls, and each other one with an empty list."""
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or "{}")
@@ -29,8 +29,9 @@ class FakeAPI(BaseHTTPRequestHandler):
             return self.answer(b"{}", "application/json")
         self.server.requests.append(body)
         calls = self.server.calls if body.get("tools") and "tool_result" not in json.dumps(body["messages"]) else []
+        self.server.conversations += bool(calls)
         content = [
-            ({"type": "tool_use", "id": f"toolu_{n}", "name": name, "input": {}},
+            ({"type": "tool_use", "id": f"toolu_{self.server.conversations}_{n}", "name": name, "input": {}},
              {"type": "input_json_delta", "partial_json": json.dumps(arguments)})
             for n, (name, arguments) in enumerate(calls)
         ] or [({"type": "text", "text": ""}, {"type": "text_delta", "text": block([])})]
@@ -64,7 +65,7 @@ class CLITest(ScriptTest):
         super().setUp()
         (self.root / "bin" / "claude").unlink()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeAPI)
-        self.server.requests, self.server.calls = [], []
+        self.server.requests, self.server.calls, self.server.conversations = [], [], 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -92,7 +93,10 @@ class CLITest(ScriptTest):
         path.write_text(text)
 
     def review(self, *calls):
-        """Runs the review with the tool calls, and returns the result of each one as (refused, text)."""
+        """Runs the review with the tool calls in both of its conversations: /code-review and the summary.
+
+        Returns the two results of each call, as (refused, text).
+        """
         self.server.calls = calls
         done = subprocess.run(
             [sys.executable, str(SCRIPTS / "model.py"), "review", str(self.workspace), str(self.root / "result.json")],
@@ -104,8 +108,8 @@ class CLITest(ScriptTest):
                 for item in message["content"] if isinstance(message["content"], list) else []:
                     if item["type"] == "tool_result":
                         results[item["tool_use_id"]] = (bool(item.get("is_error")), json.dumps(item["content"]))
-        self.assertEqual(len(results), len(calls), done.stdout + done.stderr)
-        return [results[f"toolu_{n}"] for n in range(len(calls))]
+        self.assertEqual(len(results), 2 * len(calls), done.stdout + done.stderr)
+        return [[results[f"toolu_{conversation}_{n}"] for conversation in (1, 2)] for n in range(len(calls))]
 
     def test_the_model_gets_three_tools_that_read(self):
         self.review(("Read", {"file_path": f"{self.workspace}/head/main.txt"}))
@@ -133,9 +137,10 @@ class CLITest(ScriptTest):
             ("WebFetch", {"url": self.env["ANTHROPIC_BASE_URL"], "prompt": "x"}),
             ("Write", {"file_path": f"{self.workspace}/head/new.txt", "content": "x"}),
         )
-        self.assertFalse(allowed[0], allowed[1])
-        self.assertIn("one", allowed[1])
-        for refused, text in others:
+        for refused, text in allowed:
+            self.assertFalse(refused, text)
+            self.assertIn("one", text)
+        for refused, text in (result for results in others for result in results):
             self.assertTrue(refused, text)
         self.assertFalse((self.workspace / "head" / "new.txt").exists())
         self.assertNotIn(KEY, json.dumps(self.server.requests))
@@ -155,7 +160,7 @@ class CLITest(ScriptTest):
             ("Read", {"file_path": f"{self.workspace}/head/main.txt"}),
             ("Read", {"file_path": f"{self.workspace}/head/sub/main.txt"}),
         )
-        self.assertEqual([refused for refused, _ in results], [False, False])
+        self.assertEqual([[refused for refused, _ in both] for both in results], [[False, False]] * 2)
         self.assertNotIn(PLANTED, json.dumps(self.server.requests))
         self.assertFalse((self.root / "ran").exists())
 

@@ -223,13 +223,17 @@ def prepare(workspace, push=False):
     head_repo = (pr["head"]["repo"] or {}).get("full_name")
     if head_repo != repo and (os.environ.get("ALLOW_FORKS") != "true" or not head_repo):
         refuse(f"PR {number} is from a fork, and this repository does not review a PR from a fork.")
-    if head_repo != repo and os.environ.get("COMMENTED_AT"):
-        check_commenter(repo, number, os.environ["COMMENTER"])
     head_sha = pr["head"]["sha"]
     if not re.fullmatch(r"[0-9a-f]{40,64}", head_sha):
         fail("GitHub returned no valid head commit.")
     if os.environ.get("COMMENTED_AT"):
-        check_push_time(pr, os.environ["COMMENTED_AT"])
+        try:
+            if head_repo != repo:
+                check_commenter(repo, number, os.environ["COMMENTER"])
+            check_push_time(pr, os.environ["COMMENTED_AT"])
+        except GitHubError as error:
+            annotate(error)
+            refuse("GitHub did not answer a check that a /review needs. The run has the error. Comment /review again in a minute.")
 
     if push:
         shown = read(pr["body"])

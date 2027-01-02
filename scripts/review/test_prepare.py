@@ -154,10 +154,16 @@ class PrepareTest(ScriptTest):
                 self.answer_fork(permission)
                 self.assert_refused(self.prepare(), "Only a person with write access")
 
-    def test_refuses_a_fork_when_the_access_is_not_known(self):
-        self.answer_fork()
-        del self.answers["GET repos/o/r/collaborators/someone/permission"]
-        self.assert_stopped(self.prepare(), "no saved answer")
+    def test_refuses_a_fork_when_github_does_not_answer_a_check(self):
+        for part in ("collaborators", "activity"):
+            with self.subTest(part):
+                self.answer_fork()
+                path = next(path for path in self.answers if part in path)
+                self.answers[path] = {"error": "HTTP 403"}
+                done = self.prepare()
+                self.assert_refused(done, "GitHub did not answer a check")
+                self.assertIn("HTTP 403", done.stdout)
+                self.assertNotIn("HTTP 403", self.outputs()["refusal"])
 
     def test_refuses_a_push_to_the_fork_after_the_comment(self):
         self.answer_fork()
