@@ -260,6 +260,11 @@ class PrepareTest(ScriptTest):
         threads = json.loads((self.workspace / "threads.json").read_text())
         self.assertEqual([item["id"] for item in threads], ["PRRT_1", "PRRT_3", "PRRT_6"])
 
+    def test_gives_no_line_for_a_comment_on_a_file(self):
+        self.answers["POST threads None"] = thread_page([thread(1), thread(2, line=1, subject="FILE")])
+        self.prepare()
+        self.assertEqual([row["line"] for row in json.loads((self.workspace / "threads.json").read_text())], [2, None])
+
     def test_ignores_the_threads_of_other_workflows(self):
         old = "**Title**\n\n_High Severity_ · `main.txt:2`"
         self.answers["POST threads None"] = thread_page([thread(1, body="Lint: too long."), thread(2, body=old)])

@@ -20,7 +20,7 @@ query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
   repository(owner:$owner, name:$name) { pullRequest(number:$number) {
     reviewThreads(first:100, after:$cursor) {
       pageInfo { hasNextPage endCursor }
-      nodes { id isResolved path line originalLine
+      nodes { id isResolved path line originalLine subjectType
         comments(first:100) { totalCount nodes { body author { __typename login } } } }
     } } }
 }"""
@@ -86,7 +86,8 @@ def bot_threads(repo, number):
                     "answered": node["comments"]["totalCount"] > len(comments)
                     or not all(is_bot(comment) for comment in comments),
                     "path": node["path"],
-                    "line": node["line"] or node["originalLine"],
+                    # GitHub gives line 1 to a comment on a file.
+                    "line": None if node["subjectType"] == "FILE" else node["line"] or node["originalLine"],
                     "body": comments[0]["body"],
                 }
             )

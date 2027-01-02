@@ -72,7 +72,7 @@ def finding(**changes):
     return base | changes
 
 
-def thread(number, *authors, resolved=False, body=f"Old fault. {FINDING}", path="main.txt", line=2):
+def thread(number, *authors, resolved=False, body=f"Old fault. {FINDING}", path="main.txt", line=2, subject="LINE"):
     """A review thread as GraphQL returns it. An author that starts with "person" is not a bot."""
     comments = [
         {"body": body if n == 0 else "An answer.",
@@ -85,6 +85,7 @@ def thread(number, *authors, resolved=False, body=f"Old fault. {FINDING}", path=
         "path": path,
         "line": line,
         "originalLine": line,
+        "subjectType": subject,
         "comments": {"totalCount": len(comments), "nodes": comments},
     }
 
