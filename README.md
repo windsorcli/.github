@@ -1,6 +1,6 @@
 # windsorcli/.github
 
-Shared  CI workflows and Renovate rules for the windsorcli repositories. The organization profile is [profile/README.md](profile/README.md).
+Shared CI workflows and Renovate  rules for the windsorcli repositories. The organization profile is [profile/README.md](profile/README.md).
 
 ## Reusable workflows
 
