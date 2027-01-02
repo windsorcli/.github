@@ -25,6 +25,16 @@ on:
       ANTHROPIC_API_KEY:
         description: A PR from a fork gets no secrets, and the workflow skips it
         required: false
+    outputs:
+      artifact:
+        description: Name of the artifact with the findings of a full review, for claude-review-issues.yaml
+        value: ${{ jobs.review.outputs.artifact }}
+      pr-number:
+        description: The PR of a full review
+        value: ${{ jobs.review.outputs.pr-number }}
+      head-sha:
+        description: The commit of a full review
+        value: ${{ jobs.review.outputs.head-sha }}
 
 permissions: {}
 
