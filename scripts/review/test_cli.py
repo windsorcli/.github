@@ -18,6 +18,8 @@ from fakes import SCRIPTS, ScriptTest, block
 
 KEY = "sk-ant-not-a-real-key-of-this-test"
 PLANTED = "PLANTED-BY-THE-PR"
+# The calls that a review of a public repository makes when it finds no fault.
+CONVERSATIONS = ("/code-review", "security", "summary")
 
 
 class FakeAPI(BaseHTTPRequestHandler):
@@ -93,9 +95,9 @@ class CLITest(ScriptTest):
         path.write_text(text)
 
     def review(self, *calls):
-        """Runs the review with the tool calls in both of its conversations: /code-review and the summary.
+        """Runs the review with the tool calls in each of its conversations.
 
-        Returns the two results of each call, as (refused, text).
+        Returns the results of each call, one for each conversation, as (refused, text).
         """
         self.server.calls = calls
         done = subprocess.run(
@@ -108,8 +110,9 @@ class CLITest(ScriptTest):
                 for item in message["content"] if isinstance(message["content"], list) else []:
                     if item["type"] == "tool_result":
                         results[item["tool_use_id"]] = (bool(item.get("is_error")), json.dumps(item["content"]))
-        self.assertEqual(len(results), 2 * len(calls), done.stdout + done.stderr)
-        return [[results[f"toolu_{conversation}_{n}"] for conversation in (1, 2)] for n in range(len(calls))]
+        self.assertEqual(len(results), len(CONVERSATIONS) * len(calls), done.stdout + done.stderr)
+        numbers = range(1, len(CONVERSATIONS) + 1)
+        return [[results[f"toolu_{conversation}_{n}"] for conversation in numbers] for n in range(len(calls))]
 
     def test_the_model_gets_three_tools_that_read(self):
         self.review(("Read", {"file_path": f"{self.workspace}/head/main.txt"}))
@@ -160,7 +163,7 @@ class CLITest(ScriptTest):
             ("Read", {"file_path": f"{self.workspace}/head/main.txt"}),
             ("Read", {"file_path": f"{self.workspace}/head/sub/main.txt"}),
         )
-        self.assertEqual([[refused for refused, _ in both] for both in results], [[False, False]] * 2)
+        self.assertEqual([[refused for refused, _ in each] for each in results], [[False] * len(CONVERSATIONS)] * 2)
         self.assertNotIn(PLANTED, json.dumps(self.server.requests))
         self.assertFalse((self.root / "ran").exists())
 
